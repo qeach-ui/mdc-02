@@ -9,3 +9,9 @@
   display: flex;
   min-height: 0;
 }
+
+.app-loading {
+  padding: 40px;
+  text-align: center;
+  color: #475569;
+}

@@ -68,3 +68,29 @@
   font-size: 13px;
   font-weight: 500;
 }
+
+.top-bar__user {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.top-bar__user-name {
+  font-size: 13px;
+  font-weight: 500;
+  color: #334155;
+}
+
+.top-bar__logout {
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid #cbd5e1;
+  background-color: #ffffff;
+  color: #334155;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.top-bar__logout:hover {
+  background-color: #f1f5f9;
+}
