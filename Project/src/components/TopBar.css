@@ -1,0 +1,70 @@
+.top-bar {
+  height: 64px;
+  padding: 0 24px;
+  background-color: #ffffff;
+  border-bottom: 1px solid #e2e8f0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+}
+
+.top-bar__brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.top-bar__logo {
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  background-color: #2563eb;
+  color: #ffffff;
+  font-weight: 700;
+  font-size: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.top-bar__platform-name {
+  font-size: 16px;
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.top-bar__platform-subtitle {
+  font-size: 12px;
+  color: #64748b;
+}
+
+.top-bar__event-slot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px;
+  background-color: #f8fafc;
+  border: 1px dashed #cbd5e1;
+  border-radius: 8px;
+  font-size: 14px;
+}
+
+.top-bar__event-label {
+  color: #64748b;
+}
+
+.top-bar__event-name {
+  font-weight: 500;
+  color: #334155;
+}
+
+.top-bar__role {
+  padding: 6px 12px;
+  border-radius: 999px;
+  background-color: #eff6ff;
+  color: #1d4ed8;
+  font-size: 13px;
+  font-weight: 500;
+}
