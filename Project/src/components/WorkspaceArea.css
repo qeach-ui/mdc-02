@@ -80,3 +80,11 @@
     grid-template-columns: 1fr;
   }
 }
+
+.workspace__placeholder-event {
+  padding: 6px 14px;
+  border-radius: 999px;
+  background-color: #eff6ff;
+  color: #1d4ed8;
+  font-size: 13px;
+}

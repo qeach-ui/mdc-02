@@ -1,6 +1,7 @@
 // Центральная область организатора, состоит из трёх частей: заголовка раздела, блока сводки по конкурсу и основной области
+// 01.03 поддержка children и activeEventName чтобы выводить рабочий раздел мероприятий или заглушку с названием выбранного события
 
-
+import type { ReactNode } from 'react'
 import { SummaryCard } from './SummaryCard'
 import './WorkspaceArea.css'
 
@@ -14,17 +15,21 @@ export type SummaryBlock = {
 type WorkspaceAreaProps = {
   sectionTitle: string
   sectionDescription: string
+  activeEventName: string
   placeholderTitle: string
   placeholderText: string
   summaryBlocks: SummaryBlock[]
+  children?: ReactNode
 }
 
 export function WorkspaceArea({
   sectionTitle,
   sectionDescription,
+  activeEventName,
   placeholderTitle,
   placeholderText,
   summaryBlocks,
+  children,
 }: WorkspaceAreaProps) {
   return (
     <main className="workspace">
@@ -47,14 +52,23 @@ export function WorkspaceArea({
           ))}
         </div>
       </section>
-      
+
       {/* Основная зона выбранного раздела */}
       <section className="workspace__main-area" aria-label="Основная рабочая область">
         <h2 className="workspace__block-heading">Рабочая область раздела</h2>
-        <div className="workspace__placeholder">
-          <div className="workspace__placeholder-title">{placeholderTitle}</div>
-          <p className="workspace__placeholder-text">{placeholderText}</p>
-        </div>
+
+        {/* 01.03 если в раздел передано рабочее содержимое через children показываем его, иначе выводим заглушку с указанием активного мероприятия */}
+        {children ? (
+          children
+        ) : (
+          <div className="workspace__placeholder">
+            <div className="workspace__placeholder-event">
+              Выбранное мероприятие: <strong>{activeEventName}</strong>
+            </div>
+            <div className="workspace__placeholder-title">{placeholderTitle}</div>
+            <p className="workspace__placeholder-text">{placeholderText}</p>
+          </div>
+        )}
       </section>
     </main>
   )

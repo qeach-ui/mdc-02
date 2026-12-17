@@ -1,5 +1,6 @@
 // Главный компонент приложения для первого этапа, здесь весь рабочий экран организатора: верхняя панель боковое меню центральная область
 // 01.02 добавлено переключение разделов через useState
+// 01.03 добавлен список демонстрационных мероприятий и выбор активного события через useState
 
 import { useState } from 'react'
 import { TopBar } from './components/TopBar'
@@ -7,6 +8,8 @@ import { Sidebar } from './components/Sidebar'
 import type { NavSection, SectionId } from './components/Sidebar'
 import { WorkspaceArea } from './components/WorkspaceArea'
 import type { SummaryBlock } from './components/WorkspaceArea'
+import { EventsSection } from './components/EventsSection'
+import { DEMO_EVENTS } from './data/events'
 import './App.css'
 
 type SectionContent = {
@@ -96,16 +99,23 @@ export default function App() {
   // 01.02 в состоянии activeSectionId хранится id выбранного раздела (по умолчанию открыты "мероприятия"), при нажатии на пункт меню состояние обновляется и React перерисовывает нужный раздел
   const [activeSectionId, setActiveSectionId] = useState<SectionId>('events')
 
+  // 01.03 в состоянии activeEventId хранится id выбранного мероприятия (по умолчанию первое из массива DEMO_EVENTS)
+  const [activeEventId, setActiveEventId] = useState<string>(DEMO_EVENTS[0].id)
+
   // 01.02 по текущему activeSectionId находим нужный объект раздела чтобы передать его заголовок и текст заглушку в центральную рабочую область
   const activeSection =
     PLATFORM_SECTIONS.find((section) => section.id === activeSectionId) ??
     PLATFORM_SECTIONS[0]
 
+  // 01.03 по activeEventId находим объект активного мероприятия чтобы передавать его название в шапку TopBar и в заглушки других разделов
+  const activeEvent =
+    DEMO_EVENTS.find((event) => event.id === activeEventId) ?? DEMO_EVENTS[0]
+
   return (
     <div className="app-shell">
       <TopBar
         platformName="Платформа фестивалей и конкурсов"
-        currentEventName="Мероприятие не выбрано"
+        currentEventName={activeEvent.title}
         userRole="Организатор"
       />
 
@@ -120,10 +130,20 @@ export default function App() {
         <WorkspaceArea
           sectionTitle={activeSection.label}
           sectionDescription={activeSection.subtitle}
+          activeEventName={activeEvent.title}
           placeholderTitle={activeSection.placeholderTitle}
           placeholderText={activeSection.placeholderText}
           summaryBlocks={SUMMARY_BLOCKS}
-        />
+        >
+          {/* 01.03 для раздела "Мероприятия" выводим рабочий компонент EventsSection для остальных разделов остаётся заглушка с названием выбранного мероприятия */}
+          {activeSectionId === 'events' ? (
+            <EventsSection
+              events={DEMO_EVENTS}
+              activeEventId={activeEventId}
+              onSelectEvent={setActiveEventId}
+            />
+          ) : null}
+        </WorkspaceArea>
       </div>
     </div>
   )
