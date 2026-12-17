@@ -1,28 +1,73 @@
 // Главный компонент приложения для первого этапа, здесь весь рабочий экран организатора: верхняя панель боковое меню центральная область
+// 01.02 добавлено переключение разделов через useState
 
+import { useState } from 'react'
 import { TopBar } from './components/TopBar'
 import { Sidebar } from './components/Sidebar'
-import type { NavSection } from './components/Sidebar'
+import type { NavSection, SectionId } from './components/Sidebar'
 import { WorkspaceArea } from './components/WorkspaceArea'
 import type { SummaryBlock } from './components/WorkspaceArea'
 import './App.css'
 
+type SectionContent = {
+  id: SectionId
+  label: string
+  subtitle: string
+  placeholderTitle: string
+  placeholderText: string
+}
+
 // Список разделов для бокового меню взяла из ТЗ, чтобы сразу было видно что появится в проекте дальше
-const PLATFORM_SECTIONS: NavSection[] = [
-  { id: 'dashboard', label: 'Панель организатора' },
-  { id: 'events', label: 'Мероприятия' },
-  { id: 'nominations', label: 'Категории и номинации' },
-  { id: 'form-builder', label: 'Конструктор формы' },
-  { id: 'applications', label: 'Заявки и версии' },
-  { id: 'stages', label: 'Этапы' },
-  { id: 'jury-panel', label: 'Рабочая панель жюри' },
-  { id: 'scores-summary', label: 'Сводка оценок' },
-  { id: 'schedule', label: 'Расписание' },
-  { id: 'results', label: 'Результаты' },
+// 01.02 описала основные разделы платформы,у каждого раздела есть свой id, название для меню и отдельная заглушка для центральной области
+const PLATFORM_SECTIONS: SectionContent[] = [
+  {
+    id: 'events',
+    label: 'Мероприятия',
+    subtitle: 'Управление конкурсами, фестивалями, сроками и правилами проведения.',
+    placeholderTitle: 'Раздел «Мероприятия»',
+    placeholderText:
+      'Здесь организатор будет создавать фестивали и конкурсы, задавать даты, сроки приёма заявок и общий статус мероприятия.',
+  },
+  {
+    id: 'nominations',
+    label: 'Номинации',
+    subtitle: 'Настройка структуры категорий, номинаций и ограничений конкурса.',
+    placeholderTitle: 'Раздел «Номинации»',
+    placeholderText:
+      'Здесь будут добавляться категории и номинации внутри мероприятия, их описания, правила участия и допустимое число заявок.',
+  },
+  {
+    id: 'applications',
+    label: 'Заявки',
+    subtitle: 'Просмотр поданных заявок участников, их статусов и версий.',
+    placeholderTitle: 'Раздел «Заявки»',
+    placeholderText:
+      'Здесь появится список заявок с ответами и файлами участников, проверка статусов, возврат на доработку и история версий.',
+  },
+  {
+    id: 'jury',
+    label: 'Жюри',
+    subtitle: 'Назначение судей на номинации и контроль процесса оценивания.',
+    placeholderTitle: 'Раздел «Жюри»',
+    placeholderText:
+      'Здесь будут настраиваться состав жюри, распределение заявок между судьями, критерии оценки и сводка выставленных баллов.',
+  },
+  {
+    id: 'results',
+    label: 'Результаты',
+    subtitle: 'Подведение итогов конкурса, финалисты, победители и награды.',
+    placeholderTitle: 'Раздел «Результаты»',
+    placeholderText:
+      'Здесь будут формироваться итоговый рейтинг после завершения оценивания, список финалистов, призовые места и дополнительные награды.',
+  },
 ]
 
-// Заглушки для заявок, номинаций и жюри). данных и подсчётов на этом этапе нет, поэтому везде стоит "нет данных"
+const NAV_ITEMS: NavSection[] = PLATFORM_SECTIONS.map((section) => ({
+  id: section.id,
+  label: section.label,
+}))
 
+// Заглушки для заявок, номинаций и жюри. данных и подсчётов на этом этапе нет, поэтому везде стоит "нет данных"
 const SUMMARY_BLOCKS: SummaryBlock[] = [
   {
     id: 'applications',
@@ -48,8 +93,13 @@ const SUMMARY_BLOCKS: SummaryBlock[] = [
 ]
 
 export default function App() {
-  // Пока активный раздел задан просто строкой без useState
-  const activeSectionId = 'dashboard'
+  // 01.02 в состоянии activeSectionId хранится id выбранного раздела (по умолчанию открыты "мероприятия"), при нажатии на пункт меню состояние обновляется и React перерисовывает нужный раздел
+  const [activeSectionId, setActiveSectionId] = useState<SectionId>('events')
+
+  // 01.02 по текущему activeSectionId находим нужный объект раздела чтобы передать его заголовок и текст заглушку в центральную рабочую область
+  const activeSection =
+    PLATFORM_SECTIONS.find((section) => section.id === activeSectionId) ??
+    PLATFORM_SECTIONS[0]
 
   return (
     <div className="app-shell">
@@ -60,13 +110,18 @@ export default function App() {
       />
 
       <div className="app-body">
-        <Sidebar sections={PLATFORM_SECTIONS} activeSectionId={activeSectionId} />
+        <Sidebar
+          sections={NAV_ITEMS}
+          activeSectionId={activeSectionId}
+          onSelectSection={setActiveSectionId}
+        />
 
+        {/*01.02 при переключении раздела меняется только содержимое WorkspaceArea (заголовок и заглушка), а шапка TopBar, боковое меню Sidebar и блок сводки остаются на своих местах */}
         <WorkspaceArea
-          sectionTitle="Панель организатора"
-          sectionDescription="Общий рабочий экран управления мероприятиями и контроля хода конкурса."
-          placeholderTitle="Область выбранного раздела"
-          placeholderText="Здесь будут настраиваться параметры мероприятий, номинации, формы заявок и этапы отбора. Переключение разделов будет добавлено на следующем этапе."
+          sectionTitle={activeSection.label}
+          sectionDescription={activeSection.subtitle}
+          placeholderTitle={activeSection.placeholderTitle}
+          placeholderText={activeSection.placeholderText}
           summaryBlocks={SUMMARY_BLOCKS}
         />
       </div>
