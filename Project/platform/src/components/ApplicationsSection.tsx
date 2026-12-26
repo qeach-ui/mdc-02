@@ -138,7 +138,8 @@ function findMissingRequiredFields(
 }
 
 // 01.06 карточка сохраненной версии заявки: показывает ответы и дает скачать прикрепленный файл
-function VersionCard({
+// 01.08 карточка также используется в рабочей панели члена жюри для просмотра доступных заявок
+export function VersionCard({
   version,
   formFields,
   onDownloadFile,

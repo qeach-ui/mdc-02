@@ -2,6 +2,7 @@
 
 // 01.06 контроллер заявок участников: черновики, отправка с проверкой обязательных полей, загрузка файлов, история версий и смена статуса организатором
 // 01.07 добавлены переходы заявок по этапам отбора, проверка разрешенных переходов и история переходов с ответственным
+// 01.08 доступ к заявкам и файлам для членов жюри определяется только активными назначениями на номинацию, этап или заявку
 
 namespace App\Http\Controllers\Api;
 
@@ -10,6 +11,7 @@ use App\Models\Application;
 use App\Models\ApplicationVersion;
 use App\Models\Event;
 use App\Models\FormField;
+use App\Models\JuryAssignment;
 use App\Models\Nomination;
 use App\Models\SelectionStage;
 use App\Models\User;
@@ -50,6 +52,47 @@ class ApplicationController extends Controller
     private function isParticipant(User $user): bool
     {
         return $user->role === 'participant';
+    }
+
+    // 01.08 проверяем доступ члена жюри к конкретной поданной заявке по его активным назначениям
+    private function juryHasAccessToApplication(User $user, Application $application): bool
+    {
+        if ($user->role !== 'jury') {
+            return false;
+        }
+
+        if ($application->event?->status === 'Черновик') {
+            return false;
+        }
+
+        if (! $application->versions()->exists()) {
+            return false;
+        }
+
+        return JuryAssignment::where('event_id', $application->event_id)
+            ->where('user_id', $user->id)
+            ->where(function ($query) use ($application): void {
+                $query
+                    ->where(function ($subQuery) use ($application): void {
+                        $subQuery
+                            ->where('target_type', 'nomination')
+                            ->where('target_id', $application->nomination_id);
+                    })
+                    ->orWhere(function ($subQuery) use ($application): void {
+                        $subQuery
+                            ->where('target_type', 'application')
+                            ->where('target_id', $application->id);
+                    });
+
+                if ($application->current_stage_id) {
+                    $query->orWhere(function ($subQuery) use ($application): void {
+                        $subQuery
+                            ->where('target_type', 'stage')
+                            ->where('target_id', $application->current_stage_id);
+                    });
+                }
+            })
+            ->exists();
     }
 
     // 01.06 подгружаем связи заявки чтобы фронтенд сразу видел участника, номинацию и все версии
@@ -199,13 +242,18 @@ class ApplicationController extends Controller
     }
 
     // 01.06 список заявок: организатор видит все поданные заявки мероприятия, участник только свои (включая черновики)
+    // 01.08 член жюри видит только поданные заявки, попадающие под его активные назначения
     public function index(Request $request, Event $event): JsonResponse
     {
         $user = $request->user();
 
-        if (! $this->canManage($user) && ! $this->isParticipant($user)) {
+        if (
+            ! $this->canManage($user)
+            && ! $this->isParticipant($user)
+            && $user->role !== 'jury'
+        ) {
             return response()->json([
-                'message' => 'Раздел заявок доступен участникам и организаторам.',
+                'message' => 'Раздел заявок доступен участникам, членам жюри и организаторам.',
             ], 403);
         }
 
@@ -230,12 +278,55 @@ class ApplicationController extends Controller
         if ($this->canManage($user)) {
             // 01.06 организатор видит только отправленные заявки, черновики участников ему не показываем
             $query->whereHas('versions');
-        } else {
+        } elseif ($this->isParticipant($user)) {
             $query->where('user_id', $user->id);
+        } else {
+            $assignments = JuryAssignment::where('event_id', $event->id)
+                ->where('user_id', $user->id)
+                ->get();
+
+            if ($assignments->isEmpty()) {
+                return response()->json([
+                    'data' => [],
+                ]);
+            }
+
+            $query->whereHas('versions');
+            $query->where(function ($subQuery) use ($assignments): void {
+                foreach ($assignments as $assignment) {
+                    if ($assignment->target_type === 'nomination') {
+                        $subQuery->orWhere('nomination_id', $assignment->target_id);
+                    } elseif ($assignment->target_type === 'stage') {
+                        $subQuery->orWhere('current_stage_id', $assignment->target_id);
+                    } elseif ($assignment->target_type === 'application') {
+                        $subQuery->orWhere('id', $assignment->target_id);
+                    }
+                }
+            });
         }
 
         return response()->json([
             'data' => $query->get(),
+        ]);
+    }
+
+    // 01.08 открытие одной заявки с проверкой прав владельца, организатора или назначенного члена жюри
+    public function show(Request $request, Application $application): JsonResponse
+    {
+        $user = $request->user();
+
+        $hasAccess = $this->canManage($user)
+            || ($this->isParticipant($user) && $application->user_id === $user->id)
+            || $this->juryHasAccessToApplication($user, $application);
+
+        if (! $hasAccess) {
+            return response()->json([
+                'message' => 'Нет доступа к этой заявке.',
+            ], 403);
+        }
+
+        return response()->json([
+            'data' => $this->loadApplication($application),
         ]);
     }
 
@@ -690,6 +781,7 @@ class ApplicationController extends Controller
     }
 
     // 01.06 скачивание файла из сохраненной версии: доступно владельцу заявки и организаторам
+    // 01.08 члену жюри файл доступен только при наличии назначения на эту заявку
     public function downloadFile(
         Request $request,
         ApplicationVersion $applicationVersion,
@@ -698,7 +790,11 @@ class ApplicationController extends Controller
         $user = $request->user();
         $application = $applicationVersion->application;
 
-        if (! $this->canManage($user) && $application->user_id !== $user->id) {
+        $hasAccess = $this->canManage($user)
+            || $application->user_id === $user->id
+            || $this->juryHasAccessToApplication($user, $application);
+
+        if (! $hasAccess) {
             return response()->json([
                 'message' => 'Нет доступа к файлу этой заявки.',
             ], 403);

@@ -5,6 +5,7 @@
 // 01.05 подключен раздел "номинации": загрузка номинаций и полей формы только для текущего выбранного мероприятия
 // 01.06 подключен раздел "заявки": черновики, отправка, версии, файлы и смена статуса организатором
 // 01.07 добавлены этапы отбора мероприятия, переходы заявок по этапам и история переходов
+// 01.08 подключен раздел жюри: назначения на номинации, этапы и заявки, история назначений и ограниченный доступ судьи к материалам
 
 import { useEffect, useState } from 'react'
 import { TopBar } from './components/TopBar'
@@ -15,20 +16,24 @@ import type { SummaryBlock } from './components/WorkspaceArea'
 import { EventsSection } from './components/EventsSection'
 import { NominationsSection } from './components/NominationsSection'
 import { ApplicationsSection } from './components/ApplicationsSection'
+import { JurySection } from './components/JurySection'
 import { LoginForm } from './components/LoginForm'
 import type { FestivalEvent } from './data/events'
 import {
   clearToken,
   createEventRequest,
   createFormFieldRequest,
+  createJuryAssignmentRequest,
   createNominationRequest,
   createStageRequest,
   deleteFormFieldRequest,
+  deleteJuryAssignmentRequest,
   deleteNominationRequest,
   deleteStageRequest,
   downloadApplicationVersionFileRequest,
   getApplicationsRequest,
   getEventsRequest,
+  getJuryAssignmentsRequest,
   getMeRequest,
   getNominationsRequest,
   getSavedToken,
@@ -49,12 +54,18 @@ import type {
   ApplicationTransitionPayload,
   EventPayload,
   FormFieldPayload,
+  JuryAssignmentPayload,
   NominationPayload,
   StagePayload,
 } from './services/api'
 import { canUserManageEvents, ROLE_LABELS } from './types/auth'
 import type { User } from './types/auth'
 import type { ApplicationItem, ApplicationStatus } from './types/application'
+import type {
+  JuryAssignment,
+  JuryAssignmentHistory,
+  JuryMember,
+} from './types/jury'
 import type { Nomination } from './types/nomination'
 import type { SelectionStage } from './types/stage'
 import './App.css'
@@ -149,6 +160,18 @@ export default function App() {
   const [isLoadingStages, setIsLoadingStages] = useState<boolean>(false)
   const [stagesError, setStagesError] = useState<string>('')
 
+  // 01.08 назначения жюри активного мероприятия, история изменений и профили членов жюри
+  const [juryAssignments, setJuryAssignments] = useState<JuryAssignment[]>([])
+  const [juryAssignmentHistory, setJuryAssignmentHistory] = useState<
+    JuryAssignmentHistory[]
+  >([])
+  const [juryMembers, setJuryMembers] = useState<JuryMember[]>([])
+  const [isLoadingJuryAssignments, setIsLoadingJuryAssignments] =
+    useState<boolean>(false)
+  const [juryAssignmentsError, setJuryAssignmentsError] = useState<string>('')
+  const [juryAssignmentsRefreshKey, setJuryAssignmentsRefreshKey] =
+    useState<number>(0)
+
   useEffect(() => {
     if (!token) {
       setIsAuthChecking(false)
@@ -240,6 +263,7 @@ export default function App() {
   useEffect(() => {
     const canViewApplications =
       currentUser?.role === 'participant' ||
+      currentUser?.role === 'jury' ||
       (currentUser ? canUserManageEvents(currentUser.role) : false)
 
     if (!token || !activeEventId || !canViewApplications) {
@@ -280,6 +304,59 @@ export default function App() {
       cancelled = true
     }
   }, [token, activeEventId, currentUser?.role, applicationsRefreshKey])
+
+  // 01.08 при смене активного мероприятия загружаем назначения жюри для организатора или члена жюри
+  useEffect(() => {
+    const canViewJuryAssignments = currentUser
+      ? canUserManageEvents(currentUser.role) || currentUser.role === 'jury'
+      : false
+
+    if (!token || !activeEventId || !canViewJuryAssignments) {
+      setJuryAssignments([])
+      setJuryAssignmentHistory([])
+      setJuryMembers([])
+      setIsLoadingJuryAssignments(false)
+      setJuryAssignmentsError('')
+      return
+    }
+
+    let cancelled = false
+
+    async function loadJuryAssignments(authToken: string, eventId: string) {
+      setIsLoadingJuryAssignments(true)
+      setJuryAssignmentsError('')
+
+      try {
+        const loaded = await getJuryAssignmentsRequest(authToken, eventId)
+        if (!cancelled) {
+          setJuryAssignments(loaded.assignments)
+          setJuryAssignmentHistory(loaded.history)
+          setJuryMembers(loaded.juryMembers)
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setJuryAssignments([])
+          setJuryAssignmentHistory([])
+          setJuryMembers([])
+          setJuryAssignmentsError(
+            err instanceof Error
+              ? err.message
+              : 'Не удалось загрузить назначения жюри.',
+          )
+        }
+      } finally {
+        if (!cancelled) {
+          setIsLoadingJuryAssignments(false)
+        }
+      }
+    }
+
+    void loadJuryAssignments(token, activeEventId)
+
+    return () => {
+      cancelled = true
+    }
+  }, [token, activeEventId, currentUser?.role, juryAssignmentsRefreshKey])
 
   // 01.07 при смене активного мероприятия загружаем его этапы отбора для организатора
   useEffect(() => {
@@ -351,6 +428,10 @@ export default function App() {
     setApplicationsError('')
     setStages([])
     setStagesError('')
+    setJuryAssignments([])
+    setJuryAssignmentHistory([])
+    setJuryMembers([])
+    setJuryAssignmentsError('')
   }
 
   // 01.04 создание мероприятия через POST /api/events — сразу добавляем его в список и делаем активным
@@ -513,6 +594,28 @@ export default function App() {
     return updated
   }
 
+  // 01.08 выдача и снятие назначений жюри с последующей перезагрузкой списка и истории
+  async function handleCreateJuryAssignment(
+    payload: JuryAssignmentPayload,
+  ): Promise<void> {
+    if (!token || !activeEventId) throw new Error('Нет активной сессии.')
+
+    await createJuryAssignmentRequest(token, activeEventId, payload)
+    setJuryAssignmentsRefreshKey((prev) => prev + 1)
+  }
+
+  async function handleDeleteJuryAssignment(assignmentId: string): Promise<void> {
+    if (!token) throw new Error('Нет активной сессии.')
+
+    await deleteJuryAssignmentRequest(token, assignmentId)
+    setJuryAssignmentsRefreshKey((prev) => prev + 1)
+  }
+
+  function handleRefreshJuryData() {
+    setJuryAssignmentsRefreshKey((prev) => prev + 1)
+    setApplicationsRefreshKey((prev) => prev + 1)
+  }
+
   // 01.06 загрузка и скачивание файлов заявки через API с токеном
   async function handleUploadApplicationFile(
     eventId: string,
@@ -577,9 +680,12 @@ export default function App() {
     {
       id: 'jury',
       title: 'Работа жюри',
-      statusText: 'Нет данных',
+      statusText:
+        juryAssignments.length > 0
+          ? `Назначений: ${juryAssignments.length}`
+          : 'Нет данных',
       description:
-        'Здесь появится информация о назначенных судьях, критериях и прогрессе оценивания.',
+        'Назначения членов жюри на номинации, этапы отбора и отдельные заявки.',
     },
   ]
 
@@ -673,6 +779,31 @@ export default function App() {
               onDeleteStage={handleDeleteStage}
               onTransitionApplication={handleTransitionApplication}
               onUploadFile={handleUploadApplicationFile}
+              onDownloadFile={handleDownloadApplicationFile}
+            />
+          ) : null}
+
+          {/* 01.08 для раздела "жюри" выводим назначения и ограниченную рабочую панель члена жюри */}
+          {activeSectionId === 'jury' ? (
+            <JurySection
+              eventName={activeEventName}
+              hasActiveEvent={Boolean(activeEvent)}
+              activeEventId={activeEventId}
+              currentUser={currentUser}
+              canManage={canManage}
+              juryMembers={juryMembers}
+              assignments={juryAssignments}
+              history={juryAssignmentHistory}
+              isLoadingAssignments={isLoadingJuryAssignments}
+              assignmentsError={juryAssignmentsError}
+              nominations={nominations}
+              stages={stages}
+              applications={applications}
+              isLoadingApplications={isLoadingApplications}
+              applicationsError={applicationsError}
+              onRefresh={handleRefreshJuryData}
+              onCreateAssignment={handleCreateJuryAssignment}
+              onDeleteAssignment={handleDeleteJuryAssignment}
               onDownloadFile={handleDownloadApplicationFile}
             />
           ) : null}

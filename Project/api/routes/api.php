@@ -3,6 +3,7 @@
 use App\Http\Controllers\Api\ApplicationController;
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\EventController;
+use App\Http\Controllers\Api\JuryAssignmentController;
 use App\Http\Controllers\Api\NominationController;
 use App\Http\Controllers\Api\StageController;
 use Illuminate\Support\Facades\Route;
@@ -26,6 +27,7 @@ Route::middleware('auth:sanctum')->group(function () {
 
     // 01.06 маршруты заявок участников, версий, файлов и смены статуса организатором
     Route::get('/events/{event}/applications', [ApplicationController::class, 'index']);
+    Route::get('/applications/{application}', [ApplicationController::class, 'show']);
     Route::post('/applications/draft', [ApplicationController::class, 'saveDraft']);
     Route::post('/applications/submit', [ApplicationController::class, 'submit']);
     Route::patch('/applications/{application}/status', [ApplicationController::class, 'updateStatus']);
@@ -38,4 +40,9 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::put('/stages/{stage}', [StageController::class, 'update']);
     Route::delete('/stages/{stage}', [StageController::class, 'destroy']);
     Route::patch('/applications/{application}/transition', [ApplicationController::class, 'transition']);
+
+    // 01.08 назначения членов жюри на номинации, этапы отбора и отдельные заявки с историей изменений
+    Route::get('/events/{event}/jury-assignments', [JuryAssignmentController::class, 'index']);
+    Route::post('/events/{event}/jury-assignments', [JuryAssignmentController::class, 'store']);
+    Route::delete('/jury-assignments/{juryAssignment}', [JuryAssignmentController::class, 'destroy']);
 });

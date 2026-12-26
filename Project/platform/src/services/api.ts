@@ -2,9 +2,16 @@
 // 01.05 добавлены запросы для номинаций и настройки полей формы заявки выбранного мероприятия
 // 01.06 добавлены запросы для черновиков, отправки заявок, версий, файлов и смены статуса
 // 01.07 добавлены запросы для этапов отбора и переходов заявок по последовательности этапов
+// 01.08 добавлены запросы для назначений жюри и истории этих назначений
 
 import type { EventStatus, FestivalEvent } from '../data/events'
 import type { User } from '../types/auth'
+import type {
+  JuryAssignment,
+  JuryAssignmentHistory,
+  JuryMember,
+  JuryTargetType,
+} from '../types/jury'
 import type {
   ApplicationAnswers,
   ApplicationFileValue,
@@ -68,6 +75,19 @@ export type ApplicationTransitionPayload = {
   status?: ApplicationStatus
 }
 
+// 01.08 данные нового назначения члена жюри на выбранный объект мероприятия
+export type JuryAssignmentPayload = {
+  juryUserId: string
+  targetType: JuryTargetType
+  targetId: string
+}
+
+export type JuryAssignmentsResult = {
+  assignments: JuryAssignment[]
+  history: JuryAssignmentHistory[]
+  juryMembers: JuryMember[]
+}
+
 type ApiEvent = {
   id: number
   title: string
@@ -127,6 +147,43 @@ type ApiApplicationTransition = {
     name: string
     role: string
   } | null
+}
+
+// 01.08 структура ответа API для назначения жюри и записи истории назначений
+type ApiJuryAssignment = {
+  id: number
+  event_id: number
+  user_id: number
+  target_type: JuryTargetType
+  target_id: number
+  target_label: string
+  created_at: string
+  user?: {
+    id: number
+    name: string
+    email: string
+    role: string
+  } | null
+}
+
+type ApiJuryAssignmentHistory = {
+  id: number
+  event_id: number
+  user_id: number | null
+  user_name: string
+  target_type: JuryTargetType
+  target_id: number
+  target_label: string
+  action: 'assigned' | 'removed'
+  actor_name: string
+  created_at: string
+}
+
+type ApiJuryMember = {
+  id: number
+  name: string
+  email: string
+  role: string
 }
 
 // 01.06 структура ответа API для заявки и ее версии
@@ -230,6 +287,49 @@ function mapApiApplicationTransition(
     userName: item.user?.name ?? 'Пользователь удален',
     userRole: item.user?.role ?? '',
     createdAt: item.created_at,
+  }
+}
+
+// 01.08 преобразование назначения жюри из ответа API
+function mapApiJuryAssignment(item: ApiJuryAssignment): JuryAssignment {
+  return {
+    id: String(item.id),
+    eventId: String(item.event_id),
+    userId: String(item.user_id),
+    userName: item.user?.name ?? 'Пользователь удален',
+    userEmail: item.user?.email ?? '',
+    targetType: item.target_type,
+    targetId: String(item.target_id),
+    targetLabel: item.target_label,
+    createdAt: item.created_at,
+  }
+}
+
+// 01.08 преобразование записи истории назначений жюри из ответа API
+function mapApiJuryAssignmentHistory(
+  item: ApiJuryAssignmentHistory,
+): JuryAssignmentHistory {
+  return {
+    id: String(item.id),
+    eventId: String(item.event_id),
+    userId: item.user_id !== null ? String(item.user_id) : '',
+    userName: item.user_name,
+    targetType: item.target_type,
+    targetId: String(item.target_id),
+    targetLabel: item.target_label,
+    action: item.action,
+    actorName: item.actor_name,
+    createdAt: item.created_at,
+  }
+}
+
+// 01.08 преобразование профиля члена жюри из ответа API
+function mapApiJuryMember(item: ApiJuryMember): JuryMember {
+  return {
+    id: String(item.id),
+    name: item.name,
+    email: item.email,
+    role: item.role as JuryMember['role'],
   }
 }
 
@@ -625,6 +725,61 @@ export async function transitionApplicationRequest(
     token,
   )
   return mapApiApplication(result.data)
+}
+
+// 01.08 список назначений жюри мероприятия: организатор получает все назначения, историю и профили жюри, член жюри только свои назначения
+export async function getJuryAssignmentsRequest(
+  token: string,
+  eventId: string,
+): Promise<JuryAssignmentsResult> {
+  const result = await apiRequest<{
+    data: ApiJuryAssignment[]
+    history: ApiJuryAssignmentHistory[]
+    jury_members: ApiJuryMember[]
+  }>(
+    `/events/${eventId}/jury-assignments`,
+    { method: 'GET' },
+    token,
+  )
+
+  return {
+    assignments: result.data.map(mapApiJuryAssignment),
+    history: (result.history ?? []).map(mapApiJuryAssignmentHistory),
+    juryMembers: (result.jury_members ?? []).map(mapApiJuryMember),
+  }
+}
+
+// 01.08 выдача нового назначения члену жюри
+export async function createJuryAssignmentRequest(
+  token: string,
+  eventId: string,
+  payload: JuryAssignmentPayload,
+): Promise<JuryAssignment> {
+  const result = await apiRequest<{ data: ApiJuryAssignment }>(
+    `/events/${eventId}/jury-assignments`,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        jury_user_id: Number(payload.juryUserId),
+        target_type: payload.targetType,
+        target_id: Number(payload.targetId),
+      }),
+    },
+    token,
+  )
+  return mapApiJuryAssignment(result.data)
+}
+
+// 01.08 снятие назначения члена жюри с сохранением записи в истории
+export async function deleteJuryAssignmentRequest(
+  token: string,
+  assignmentId: string,
+): Promise<void> {
+  await apiRequest(
+    `/jury-assignments/${assignmentId}`,
+    { method: 'DELETE' },
+    token,
+  )
 }
 
 // 01.06 загрузка файла для поля формы заявки в приватное хранилище
