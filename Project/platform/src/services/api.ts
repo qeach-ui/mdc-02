@@ -1,6 +1,7 @@
 // 01.04 отдельный слой сервисов для запросов к Laravel API (вход, список, создание и обновление мероприятий)
 // 01.05 добавлены запросы для номинаций и настройки полей формы заявки выбранного мероприятия
 // 01.06 добавлены запросы для черновиков, отправки заявок, версий, файлов и смены статуса
+// 01.07 добавлены запросы для этапов отбора и переходов заявок по последовательности этапов
 
 import type { EventStatus, FestivalEvent } from '../data/events'
 import type { User } from '../types/auth'
@@ -9,9 +10,12 @@ import type {
   ApplicationFileValue,
   ApplicationItem,
   ApplicationStatus,
+  ApplicationTransition,
+  ApplicationTransitionAction,
   ApplicationVersion,
 } from '../types/application'
 import type { FormFieldItem, FormFieldType, Nomination } from '../types/nomination'
+import type { SelectionStage } from '../types/stage'
 
 const TOKEN_STORAGE_KEY = 'festival_platform_token'
 
@@ -47,6 +51,23 @@ export type ApplicationPayload = {
   answers: ApplicationAnswers
 }
 
+// 01.07 данные для создания и изменения этапа отбора мероприятия
+export type StagePayload = {
+  title: string
+  sortOrder: number
+  startsAt: string
+  endsAt: string
+  description: string
+  allowedStatuses: ApplicationStatus[]
+}
+
+// 01.07 данные перехода заявки по этапу или смены статуса организатором
+export type ApplicationTransitionPayload = {
+  action: 'next_stage' | 'revision' | 'reject'
+  stageId?: string
+  status?: ApplicationStatus
+}
+
 type ApiEvent = {
   id: number
   title: string
@@ -79,6 +100,35 @@ type ApiNomination = {
   form_fields?: ApiFormField[]
 }
 
+// 01.07 структура ответа API для этапа отбора мероприятия
+type ApiStage = {
+  id: number
+  event_id: number
+  title: string
+  sort_order: number
+  starts_at: string
+  ends_at: string
+  description: string
+  allowed_statuses: ApplicationStatus[] | null
+}
+
+// 01.07 структура записи истории переходов заявки
+type ApiApplicationTransition = {
+  id: number
+  application_id: number
+  from_stage_title: string | null
+  to_stage_title: string | null
+  from_status: ApplicationStatus
+  to_status: ApplicationStatus
+  action: ApplicationTransitionAction
+  created_at: string
+  user?: {
+    id: number
+    name: string
+    role: string
+  } | null
+}
+
 // 01.06 структура ответа API для заявки и ее версии
 type ApiApplicationVersion = {
   id: number
@@ -94,9 +144,12 @@ type ApiApplication = {
   nomination_id: number
   user_id: number
   status: ApplicationStatus
+  current_stage_id: number | null
   draft_answers: ApplicationAnswers | null
   created_at: string
   updated_at: string
+  current_stage?: ApiStage | null
+  transitions?: ApiApplicationTransition[]
   user?: {
     id: number
     name: string
@@ -148,6 +201,38 @@ function mapApiNomination(item: ApiNomination): Nomination {
   }
 }
 
+// 01.07 преобразование этапа отбора из ответа API
+function mapApiStage(item: ApiStage): SelectionStage {
+  return {
+    id: String(item.id),
+    eventId: String(item.event_id),
+    title: item.title,
+    sortOrder: item.sort_order,
+    startsAt: item.starts_at,
+    endsAt: item.ends_at,
+    description: item.description,
+    allowedStatuses: item.allowed_statuses ?? [],
+  }
+}
+
+// 01.07 преобразование записи истории переходов заявки из ответа API
+function mapApiApplicationTransition(
+  item: ApiApplicationTransition,
+): ApplicationTransition {
+  return {
+    id: String(item.id),
+    applicationId: String(item.application_id),
+    fromStageTitle: item.from_stage_title,
+    toStageTitle: item.to_stage_title,
+    fromStatus: item.from_status,
+    toStatus: item.to_status,
+    action: item.action,
+    userName: item.user?.name ?? 'Пользователь удален',
+    userRole: item.user?.role ?? '',
+    createdAt: item.created_at,
+  }
+}
+
 // 01.06 преобразование версии заявки из ответа API
 function mapApiApplicationVersion(
   item: ApiApplicationVersion,
@@ -169,12 +254,18 @@ function mapApiApplication(item: ApiApplication): ApplicationItem {
     nominationId: String(item.nomination_id),
     userId: String(item.user_id),
     status: item.status,
+    currentStageId:
+      item.current_stage_id !== null && item.current_stage_id !== undefined
+        ? String(item.current_stage_id)
+        : null,
+    currentStageTitle: item.current_stage?.title ?? '',
     draftAnswers: item.draft_answers ?? {},
     userName: item.user?.name ?? 'Участник',
     userEmail: item.user?.email ?? '',
     nominationTitle: item.nomination?.title ?? 'Номинация',
     nominationCategory: item.nomination?.category ?? '',
     versions: (item.versions ?? []).map(mapApiApplicationVersion),
+    transitions: (item.transitions ?? []).map(mapApiApplicationTransition),
     createdAt: item.created_at,
     updatedAt: item.updated_at,
   }
@@ -440,6 +531,96 @@ export async function updateApplicationStatusRequest(
     {
       method: 'PATCH',
       body: JSON.stringify({ status }),
+    },
+    token,
+  )
+  return mapApiApplication(result.data)
+}
+
+// 01.07 список этапов отбора выбранного мероприятия
+export async function getStagesRequest(
+  token: string,
+  eventId: string,
+): Promise<SelectionStage[]> {
+  const result = await apiRequest<{ data: ApiStage[] }>(
+    `/events/${eventId}/stages`,
+    { method: 'GET' },
+    token,
+  )
+  return result.data.map(mapApiStage)
+}
+
+// 01.07 создание этапа отбора в последовательности мероприятия
+export async function createStageRequest(
+  token: string,
+  eventId: string,
+  payload: StagePayload,
+): Promise<SelectionStage> {
+  const result = await apiRequest<{ data: ApiStage }>(
+    `/events/${eventId}/stages`,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        title: payload.title,
+        sort_order: payload.sortOrder,
+        starts_at: payload.startsAt,
+        ends_at: payload.endsAt,
+        description: payload.description,
+        allowed_statuses: payload.allowedStatuses,
+      }),
+    },
+    token,
+  )
+  return mapApiStage(result.data)
+}
+
+// 01.07 изменение этапа отбора
+export async function updateStageRequest(
+  token: string,
+  stageId: string,
+  payload: StagePayload,
+): Promise<SelectionStage> {
+  const result = await apiRequest<{ data: ApiStage }>(
+    `/stages/${stageId}`,
+    {
+      method: 'PUT',
+      body: JSON.stringify({
+        title: payload.title,
+        sort_order: payload.sortOrder,
+        starts_at: payload.startsAt,
+        ends_at: payload.endsAt,
+        description: payload.description,
+        allowed_statuses: payload.allowedStatuses,
+      }),
+    },
+    token,
+  )
+  return mapApiStage(result.data)
+}
+
+// 01.07 удаление этапа отбора
+export async function deleteStageRequest(
+  token: string,
+  stageId: string,
+): Promise<void> {
+  await apiRequest(`/stages/${stageId}`, { method: 'DELETE' }, token)
+}
+
+// 01.07 переход заявки на следующий этап, возврат на исправление или отклонение
+export async function transitionApplicationRequest(
+  token: string,
+  applicationId: string,
+  payload: ApplicationTransitionPayload,
+): Promise<ApplicationItem> {
+  const result = await apiRequest<{ data: ApiApplication }>(
+    `/applications/${applicationId}/transition`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify({
+        action: payload.action,
+        stage_id: payload.stageId ? Number(payload.stageId) : null,
+        status: payload.status ?? null,
+      }),
     },
     token,
   )

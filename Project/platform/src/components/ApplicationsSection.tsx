@@ -1,9 +1,14 @@
 // 01.06 рабочий раздел "заявки": участник выбирает мероприятие с открытым приемом заявок и номинацию, заполняет форму, сохраняет черновик и отправляет заявку, организатор видит поданные заявки, меняет статус и просматривает все версии
+// 01.07 организатор управляет этапами отбора мероприятия, переводит заявки по этапам, возвращает на исправление или отклоняет и видит историю переходов с ответственным
 
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import type { FestivalEvent } from '../data/events'
-import type { ApplicationPayload } from '../services/api'
+import type {
+  ApplicationPayload,
+  ApplicationTransitionPayload,
+  StagePayload,
+} from '../services/api'
 import type {
   ApplicationAnswers,
   ApplicationFileValue,
@@ -13,7 +18,10 @@ import type {
 } from '../types/application'
 import { ORGANIZER_STATUS_OPTIONS } from '../types/application'
 import type { FormFieldItem, Nomination } from '../types/nomination'
-import type { User } from '../types/auth'
+import type { SelectionStage } from '../types/stage'
+import { ROLE_LABELS } from '../types/auth'
+import type { User, UserRole } from '../types/auth'
+import { StagesPanel } from './StagesPanel'
 import './ApplicationsSection.css'
 
 type ApplicationsSectionProps = {
@@ -30,6 +38,9 @@ type ApplicationsSectionProps = {
   applicationsError: string
   currentUser: User
   canManage: boolean
+  stages: SelectionStage[]
+  isLoadingStages: boolean
+  stagesError: string
   onRefreshApplications: () => void
   onSaveDraft: (payload: ApplicationPayload) => Promise<ApplicationItem>
   onSubmitApplication: (payload: ApplicationPayload) => Promise<ApplicationItem>
@@ -37,6 +48,13 @@ type ApplicationsSectionProps = {
     applicationId: string,
     status: ApplicationStatus,
   ) => Promise<void>
+  onCreateStage: (payload: StagePayload) => Promise<void>
+  onUpdateStage: (stageId: string, payload: StagePayload) => Promise<void>
+  onDeleteStage: (stageId: string) => Promise<void>
+  onTransitionApplication: (
+    applicationId: string,
+    payload: ApplicationTransitionPayload,
+  ) => Promise<ApplicationItem>
   onUploadFile: (
     eventId: string,
     nominationId: string,
@@ -67,6 +85,22 @@ function formatDate(value: string): string {
     hour: '2-digit',
     minute: '2-digit',
   })
+}
+
+// 01.07 отображение даты этапа в формате ДД.ММ.ГГГГ
+function formatStageDate(value: string): string {
+  const [year, month, day] = value.split('-')
+  if (!year || !month || !day) return value
+  return `${day}.${month}.${year}`
+}
+
+const TRANSITION_ACTION_LABELS: Record<string, string> = {
+  submitted: 'Отправка заявки',
+  resubmitted: 'Повторная отправка',
+  next_stage: 'Переход на следующий этап',
+  revision: 'Возврат на исправление',
+  rejected: 'Отклонение заявки',
+  status_changed: 'Изменение статуса',
 }
 
 // 01.06 проверка обязательных полей на клиенте перед отправкой сервер проверяет их повторно
@@ -219,10 +253,17 @@ export function ApplicationsSection({
   applicationsError,
   currentUser,
   canManage,
+  stages,
+  isLoadingStages,
+  stagesError,
   onRefreshApplications,
   onSaveDraft,
   onSubmitApplication,
   onUpdateStatus,
+  onCreateStage,
+  onUpdateStage,
+  onDeleteStage,
+  onTransitionApplication,
   onUploadFile,
   onDownloadFile,
 }: ApplicationsSectionProps) {
@@ -242,6 +283,13 @@ export function ApplicationsSection({
     useState<ApplicationStatus>('На проверке')
   const [statusError, setStatusError] = useState('')
   const [isUpdatingStatus, setIsUpdatingStatus] = useState(false)
+
+  // 01.07 состояние перехода выбранной заявки по этапам отбора
+  const [nextStageStatus, setNextStageStatus] =
+    useState<ApplicationStatus>('На проверке')
+  const [transitionError, setTransitionError] = useState('')
+  const [transitionMessage, setTransitionMessage] = useState('')
+  const [isTransitioning, setIsTransitioning] = useState(false)
 
   const openEvents = events.filter((event) => event.status === 'Приём заявок')
   const activeEvent =
@@ -278,6 +326,41 @@ export function ApplicationsSection({
       applications[0] ??
       null)
     : null
+
+  // 01.07 текущий и следующий этапы выбранной заявки по настроенной последовательности
+  const selectedStage =
+    selectedApplication && stages.length > 0
+      ? (stages.find(
+          (stage) => stage.id === selectedApplication.currentStageId,
+        ) ??
+        stages[0] ??
+        null)
+      : null
+  const selectedStageIndex = selectedStage
+    ? stages.findIndex((stage) => stage.id === selectedStage.id)
+    : -1
+  const nextStage =
+    selectedStageIndex >= 0
+      ? (stages[selectedStageIndex + 1] ?? null)
+      : null
+  const nextStageKey = nextStage
+    ? `${nextStage.id}:${nextStage.allowedStatuses.join('|')}`
+    : ''
+  const selectedApplicationTerminal = selectedApplication
+    ? selectedApplication.status === 'Принята' ||
+      selectedApplication.status === 'Отклонена'
+    : false
+
+  function getApplicationStage(
+    application: ApplicationItem,
+  ): SelectionStage | null {
+    if (stages.length === 0) return null
+    return (
+      stages.find((stage) => stage.id === application.currentStageId) ??
+      stages[0] ??
+      null
+    )
+  }
 
   // 01.06 при смене мероприятия или номинации очищаем сообщения формы
   useEffect(() => {
@@ -321,6 +404,19 @@ export function ApplicationsSection({
       setStatusError('')
     }
   }, [selectedApplication?.id, selectedApplication?.status])
+
+  // 01.07 при выборе другой заявки очищаем сообщения перехода по этапам
+  useEffect(() => {
+    setTransitionError('')
+    setTransitionMessage('')
+  }, [selectedApplication?.id])
+
+  // 01.07 подставляем первый разрешенный статус следующего этапа при смене заявки или этапа
+  useEffect(() => {
+    if (nextStage) {
+      setNextStageStatus(nextStage.allowedStatuses[0] ?? 'На проверке')
+    }
+  }, [selectedApplication?.id, selectedApplication?.currentStageId, nextStageKey])
 
   function handleSelectNomination(nominationId: string) {
     setSelectedNominationId(nominationId)
@@ -427,6 +523,87 @@ export function ApplicationsSection({
       )
     } finally {
       setIsUpdatingStatus(false)
+    }
+  }
+
+  // 01.07 перевод выбранной заявки на следующий этап последовательности
+  async function handleNextStage() {
+    if (!selectedApplication || !nextStage) return
+
+    setTransitionError('')
+    setTransitionMessage('')
+
+    if (nextStage.allowedStatuses.length === 0) {
+      setTransitionError('Для следующего этапа не выбраны разрешенные статусы.')
+      return
+    }
+
+    setIsTransitioning(true)
+    try {
+      const updated = await onTransitionApplication(selectedApplication.id, {
+        action: 'next_stage',
+        stageId: nextStage.id,
+        status: nextStageStatus,
+      })
+      setTransitionMessage(
+        `Заявка переведена на этап «${nextStage.title}». Новый статус: ${updated.status}.`,
+      )
+    } catch (err) {
+      setTransitionError(
+        err instanceof Error
+          ? err.message
+          : 'Не удалось перевести заявку на следующий этап.',
+      )
+    } finally {
+      setIsTransitioning(false)
+    }
+  }
+
+  // 01.07 возврат выбранной заявки на исправление участнику
+  async function handleReturnRevision() {
+    if (!selectedApplication) return
+
+    setTransitionError('')
+    setTransitionMessage('')
+    setIsTransitioning(true)
+
+    try {
+      const updated = await onTransitionApplication(selectedApplication.id, {
+        action: 'revision',
+      })
+      setTransitionMessage(
+        `Заявка возвращена на исправление. Статус: ${updated.status}.`,
+      )
+    } catch (err) {
+      setTransitionError(
+        err instanceof Error
+          ? err.message
+          : 'Не удалось вернуть заявку на исправление.',
+      )
+    } finally {
+      setIsTransitioning(false)
+    }
+  }
+
+  // 01.07 отклонение выбранной заявки организатором
+  async function handleRejectApplication() {
+    if (!selectedApplication) return
+
+    setTransitionError('')
+    setTransitionMessage('')
+    setIsTransitioning(true)
+
+    try {
+      const updated = await onTransitionApplication(selectedApplication.id, {
+        action: 'reject',
+      })
+      setTransitionMessage(`Заявка отклонена. Статус: ${updated.status}.`)
+    } catch (err) {
+      setTransitionError(
+        err instanceof Error ? err.message : 'Не удалось отклонить заявку.',
+      )
+    } finally {
+      setIsTransitioning(false)
     }
   }
 
@@ -578,6 +755,7 @@ export function ApplicationsSection({
   }
 
   // 01.06 экран организатора: список поданных заявок и управление статусами с историей версий
+  // 01.07 добавлены настройка этапов отбора, переходы заявки по этапам и история переходов
   if (canManage) {
     return (
       <div className="applications-wrapper">
@@ -593,6 +771,17 @@ export function ApplicationsSection({
             Обновить список
           </button>
         </div>
+
+        {hasActiveEvent && activeEvent ? (
+          <StagesPanel
+            stages={stages}
+            isLoading={isLoadingStages}
+            error={stagesError}
+            onCreateStage={onCreateStage}
+            onUpdateStage={onUpdateStage}
+            onDeleteStage={onDeleteStage}
+          />
+        ) : null}
 
         {!hasActiveEvent || !activeEvent ? (
           <div className="applications-empty">
@@ -640,6 +829,14 @@ export function ApplicationsSection({
                         {application.userEmail}
                       </p>
                       <p className="application-card__meta">
+                        {stages.length > 0 ? (
+                          <>
+                            Этап:{' '}
+                            {getApplicationStage(application)?.title ??
+                              'Не определен'}
+                            {' · '}
+                          </>
+                        ) : null}
                         Версий: {application.versions.length} · Обновлена:{' '}
                         {formatDate(application.updatedAt)}
                       </p>
@@ -664,6 +861,7 @@ export function ApplicationsSection({
             </div>
 
             {/* 01.06 правая колонка: смена статуса и все сохраненные версии выбранной заявки */}
+            {/* 01.07 для мероприятия с этапами доступны переходы по этапам и история переходов */}
             {selectedApplication ? (
               <div className="application-details-col">
                 <div className="application-details">
@@ -684,45 +882,233 @@ export function ApplicationsSection({
                     </span>
                   </div>
 
-                  <div className="application-status-form">
-                    <label className="application-field">
-                      <span>Статус заявки</span>
-                      <select
-                        value={statusDraft}
-                        onChange={(e) =>
-                          setStatusDraft(e.currentTarget.value as ApplicationStatus)
-                        }
-                      >
-                        {ORGANIZER_STATUS_OPTIONS.map((status) => (
-                          <option key={status} value={status}>
-                            {status}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-
-                    <button
-                      type="button"
-                      className="applications-btn applications-btn--primary"
-                      disabled={
-                        isUpdatingStatus ||
-                        statusDraft === selectedApplication.status
-                      }
-                      onClick={() => void handleStatusSave()}
-                    >
-                      {isUpdatingStatus ? 'Сохранение...' : 'Изменить статус'}
-                    </button>
-                  </div>
-
-                  {selectedApplication.status === 'На исправлении' ? (
-                    <div className="application-form__notice application-form__notice--revision">
-                      Заявка возвращена на исправление: участник может изменить ответы и отправить новую версию.
+                  {isLoadingStages ? (
+                    <div className="application-form__notice">
+                      Загрузка этапов отбора...
                     </div>
-                  ) : null}
+                  ) : stages.length > 0 ? (
+                    <div className="application-transitions">
+                      <h4>Этап отбора и переходы</h4>
 
-                  {statusError ? (
-                    <div className="applications-error">{statusError}</div>
-                  ) : null}
+                      {selectedStage ? (
+                        <>
+                          <p className="application-transitions__stage">
+                            Текущий этап: <strong>{selectedStage.title}</strong> · сроки:{' '}
+                            {formatStageDate(selectedStage.startsAt)} —{' '}
+                            {formatStageDate(selectedStage.endsAt)}
+                          </p>
+                          <p className="application-transitions__desc">
+                            Условия этапа: {selectedStage.description}
+                          </p>
+                        </>
+                      ) : null}
+
+                      {selectedApplicationTerminal ? (
+                        <div className="application-form__notice">
+                          Заявка завершена со статусом «{selectedApplication.status}», переходы по этапам недоступны.
+                        </div>
+                      ) : (
+                        <>
+                          {nextStage ? (
+                            <div className="application-transition-next">
+                              <label className="application-field">
+                                <span>
+                                  Следующий этап: {nextStage.title}
+                                </span>
+                                <select
+                                  value={nextStageStatus}
+                                  disabled={
+                                    isTransitioning ||
+                                    nextStage.allowedStatuses.length === 0
+                                  }
+                                  onChange={(e) =>
+                                    setNextStageStatus(
+                                      e.currentTarget.value as ApplicationStatus,
+                                    )
+                                  }
+                                >
+                                  {nextStage.allowedStatuses.map((status) => (
+                                    <option key={status} value={status}>
+                                      {status}
+                                    </option>
+                                  ))}
+                                </select>
+                              </label>
+
+                              <button
+                                type="button"
+                                className="applications-btn applications-btn--primary"
+                                disabled={
+                                  isTransitioning ||
+                                  nextStage.allowedStatuses.length === 0 ||
+                                  selectedApplication.status === 'На исправлении'
+                                }
+                                onClick={() => void handleNextStage()}
+                              >
+                                {isTransitioning
+                                  ? 'Переход...'
+                                  : `Перевести на этап «${nextStage.title}»`}
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="application-form__notice">
+                              Заявка находится на последнем этапе последовательности.
+                            </div>
+                          )}
+
+                          <div className="application-transitions__actions">
+                            <button
+                              type="button"
+                              className="applications-btn"
+                              disabled={
+                                isTransitioning ||
+                                !selectedStage ||
+                                !selectedStage.allowedStatuses.includes(
+                                  'На исправлении',
+                                ) ||
+                                selectedApplication.status === 'На исправлении'
+                              }
+                              onClick={() => void handleReturnRevision()}
+                            >
+                              Вернуть на исправление
+                            </button>
+                            <button
+                              type="button"
+                              className="applications-btn applications-btn--danger"
+                              disabled={
+                                isTransitioning ||
+                                !selectedStage ||
+                                !selectedStage.allowedStatuses.includes('Отклонена')
+                              }
+                              onClick={() => void handleRejectApplication()}
+                            >
+                              Отклонить заявку
+                            </button>
+                          </div>
+
+                          {selectedApplication.status === 'На исправлении' ? (
+                            <div className="application-form__notice application-form__notice--revision">
+                              Заявка ожидает исправления от участника. После повторной отправки ее можно перевести на следующий этап.
+                            </div>
+                          ) : null}
+
+                          {selectedStage &&
+                          !selectedStage.allowedStatuses.includes('На исправлении') ? (
+                            <p className="application-transitions__hint">
+                              Возврат на исправление не разрешен настройками текущего этапа.
+                            </p>
+                          ) : null}
+
+                          {selectedStage &&
+                          !selectedStage.allowedStatuses.includes('Отклонена') ? (
+                            <p className="application-transitions__hint">
+                              Отклонение заявки не разрешено настройками текущего этапа.
+                            </p>
+                          ) : null}
+                        </>
+                      )}
+
+                      {transitionError ? (
+                        <div className="applications-error">{transitionError}</div>
+                      ) : null}
+                      {transitionMessage ? (
+                        <div className="applications-success">{transitionMessage}</div>
+                      ) : null}
+                    </div>
+                  ) : (
+                    <>
+                      <div className="application-status-form">
+                        <label className="application-field">
+                          <span>Статус заявки</span>
+                          <select
+                            value={statusDraft}
+                            onChange={(e) =>
+                              setStatusDraft(e.currentTarget.value as ApplicationStatus)
+                            }
+                          >
+                            {ORGANIZER_STATUS_OPTIONS.map((status) => (
+                              <option key={status} value={status}>
+                                {status}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+
+                        <button
+                          type="button"
+                          className="applications-btn applications-btn--primary"
+                          disabled={
+                            isUpdatingStatus ||
+                            statusDraft === selectedApplication.status
+                          }
+                          onClick={() => void handleStatusSave()}
+                        >
+                          {isUpdatingStatus ? 'Сохранение...' : 'Изменить статус'}
+                        </button>
+                      </div>
+
+                      {selectedApplication.status === 'На исправлении' ? (
+                        <div className="application-form__notice application-form__notice--revision">
+                          Заявка возвращена на исправление: участник может изменить ответы и отправить новую версию.
+                        </div>
+                      ) : null}
+
+                      {statusError ? (
+                        <div className="applications-error">{statusError}</div>
+                      ) : null}
+
+                      <div className="application-form__notice">
+                        Этапы отбора для мероприятия не настроены, поэтому доступно только ручное изменение статуса.
+                      </div>
+                    </>
+                  )}
+
+                  <div className="application-history">
+                    <h4>История переходов</h4>
+                    {selectedApplication.transitions.length === 0 ? (
+                      <div className="application-history__empty">
+                        Переходов пока нет.
+                      </div>
+                    ) : (
+                      <ul className="transition-history">
+                        {selectedApplication.transitions.map((item) => {
+                          const roleLabel =
+                            item.userRole && item.userRole in ROLE_LABELS
+                              ? ROLE_LABELS[item.userRole as UserRole]
+                              : item.userRole
+                          const stageText =
+                            item.fromStageTitle &&
+                            item.toStageTitle &&
+                            item.fromStageTitle !== item.toStageTitle
+                              ? `${item.fromStageTitle} → ${item.toStageTitle}`
+                              : (item.toStageTitle ?? item.fromStageTitle ?? '')
+
+                          return (
+                            <li key={item.id} className="transition-item">
+                              <div className="transition-item__top">
+                                <strong>
+                                  {TRANSITION_ACTION_LABELS[item.action] ?? item.action}
+                                </strong>
+                                <span>{formatDate(item.createdAt)}</span>
+                              </div>
+                              <div className="transition-item__statuses">
+                                {item.fromStatus} → {item.toStatus}
+                              </div>
+                              {stageText ? (
+                                <div className="transition-item__meta">
+                                  Этап: {stageText}
+                                </div>
+                              ) : null}
+                              <div className="transition-item__meta">
+                                Ответственный: {item.userName}
+                                {roleLabel ? ` (${roleLabel})` : ''}
+                              </div>
+                            </li>
+                          )
+                        })}
+                      </ul>
+                    )}
+                  </div>
 
                   <div className="application-history">
                     <h4>История версий заявки</h4>

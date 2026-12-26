@@ -24,4 +24,12 @@ class Event extends Model
     {
         return $this->hasMany(Nomination::class);
     }
+
+    // 01.07 этапы отбора мероприятия в порядке прохождения
+    public function stages(): HasMany
+    {
+        return $this->hasMany(SelectionStage::class)
+            ->orderBy('sort_order')
+            ->orderBy('id');
+    }
 }

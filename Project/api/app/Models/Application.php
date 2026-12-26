@@ -15,6 +15,7 @@ class Application extends Model
         'nomination_id',
         'user_id',
         'status',
+        'current_stage_id',
         'draft_answers',
     ];
 
@@ -44,5 +45,17 @@ class Application extends Model
     public function versions(): HasMany
     {
         return $this->hasMany(ApplicationVersion::class)->orderBy('version_number');
+    }
+
+    // 01.07 текущий этап отбора заявки
+    public function currentStage(): BelongsTo
+    {
+        return $this->belongsTo(SelectionStage::class, 'current_stage_id');
+    }
+
+    // 01.07 история переходов заявки по этапам и статусам в хронологическом порядке
+    public function transitions(): HasMany
+    {
+        return $this->hasMany(ApplicationTransition::class)->orderBy('id');
     }
 }

@@ -4,6 +4,7 @@ use App\Http\Controllers\Api\ApplicationController;
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\EventController;
 use App\Http\Controllers\Api\NominationController;
+use App\Http\Controllers\Api\StageController;
 use Illuminate\Support\Facades\Route;
 
 Route::post('/login', [AuthController::class, 'login']);
@@ -30,4 +31,11 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::patch('/applications/{application}/status', [ApplicationController::class, 'updateStatus']);
     Route::post('/applications/upload-file', [ApplicationController::class, 'uploadFile']);
     Route::get('/application-versions/{applicationVersion}/files/{field}', [ApplicationController::class, 'downloadFile']);
+
+    // 01.07 маршруты этапов отбора и переходов заявок по настроенной последовательности
+    Route::get('/events/{event}/stages', [StageController::class, 'index']);
+    Route::post('/events/{event}/stages', [StageController::class, 'store']);
+    Route::put('/stages/{stage}', [StageController::class, 'update']);
+    Route::delete('/stages/{stage}', [StageController::class, 'destroy']);
+    Route::patch('/applications/{application}/transition', [ApplicationController::class, 'transition']);
 });

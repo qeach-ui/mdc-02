@@ -1,6 +1,7 @@
 <?php
 
 // 01.06 контроллер заявок участников: черновики, отправка с проверкой обязательных полей, загрузка файлов, история версий и смена статуса организатором
+// 01.07 добавлены переходы заявок по этапам отбора, проверка разрешенных переходов и история переходов с ответственным
 
 namespace App\Http\Controllers\Api;
 
@@ -10,6 +11,7 @@ use App\Models\ApplicationVersion;
 use App\Models\Event;
 use App\Models\FormField;
 use App\Models\Nomination;
+use App\Models\SelectionStage;
 use App\Models\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -34,6 +36,12 @@ class ApplicationController extends Controller
         self::STATUS_REJECTED,
     ];
 
+    // 01.07 финальные статусы после которых переходы заявки недоступны
+    private const TERMINAL_STATUSES = [
+        self::STATUS_ACCEPTED,
+        self::STATUS_REJECTED,
+    ];
+
     private function canManage(User $user): bool
     {
         return in_array($user->role, ['chief_organizer', 'organizer'], true);
@@ -45,9 +53,16 @@ class ApplicationController extends Controller
     }
 
     // 01.06 подгружаем связи заявки чтобы фронтенд сразу видел участника, номинацию и все версии
+    // 01.07 дополнительно отдаем текущий этап и историю переходов с ответственным пользователем
     private function loadApplication(Application $application): Application
     {
-        return $application->load(['nomination', 'user', 'versions']);
+        return $application->load([
+            'nomination',
+            'user',
+            'versions',
+            'currentStage',
+            'transitions.user',
+        ]);
     }
 
     // 01.06 поиск номинации строго внутри выбранного мероприятия
@@ -61,6 +76,28 @@ class ApplicationController extends Controller
     {
         return ! $application->exists
             || in_array($application->status, [self::STATUS_DRAFT, self::STATUS_REVISION], true);
+    }
+
+    // 01.07 записываем переход заявки в историю с датой, этапами, статусами и ответственным
+    private function recordTransition(
+        Application $application,
+        string $fromStatus,
+        string $toStatus,
+        string $action,
+        User $user,
+        ?SelectionStage $fromStage = null,
+        ?SelectionStage $toStage = null,
+    ): void {
+        $application->transitions()->create([
+            'from_stage_id' => $fromStage?->id,
+            'to_stage_id' => $toStage?->id,
+            'from_stage_title' => $fromStage?->title,
+            'to_stage_title' => $toStage?->title,
+            'from_status' => $fromStatus,
+            'to_status' => $toStatus,
+            'action' => $action,
+            'user_id' => $user->id,
+        ]);
     }
 
     // 01.06 приводим ответы к единому виду: сохраняем только поля формы номинации и проверяем файлы из хранилища
@@ -180,7 +217,13 @@ class ApplicationController extends Controller
 
         $query = Application::query()
             ->where('event_id', $event->id)
-            ->with(['nomination', 'user', 'versions'])
+            ->with([
+                'nomination',
+                'user',
+                'versions',
+                'currentStage',
+                'transitions.user',
+            ])
             ->orderByDesc('updated_at')
             ->orderByDesc('id');
 
@@ -255,6 +298,7 @@ class ApplicationController extends Controller
     }
 
     // 01.06 отправка заявки: проверяем обязательные поля и сохраняем новую версию не затирая предыдущие
+    // 01.07 при отправке заявка попадает на первый этап отбора и получает разрешенный статус этапа, переход пишется в историю
     public function submit(Request $request): JsonResponse
     {
         $user = $request->user();
@@ -308,12 +352,45 @@ class ApplicationController extends Controller
             ], 422);
         }
 
-        DB::transaction(function () use ($application, $answers): void {
+        $stages = SelectionStage::where('event_id', $event->id)
+            ->orderBy('sort_order')
+            ->orderBy('id')
+            ->get();
+
+        $fromStage = $application->current_stage_id
+            ? $stages->firstWhere('id', $application->current_stage_id)
+            : null;
+        $currentStage = $fromStage ?? $stages->first();
+
+        if (
+            $currentStage
+            && ! in_array(self::STATUS_REVIEW, $currentStage->allowed_statuses ?? [], true)
+        ) {
+            return response()->json([
+                'message' => "На этапе «{$currentStage->title}» статус «На проверке» не разрешен.",
+            ], 422);
+        }
+
+        $oldStatus = $application->exists ? $application->status : self::STATUS_DRAFT;
+
+        DB::transaction(function () use (
+            $application,
+            $answers,
+            $currentStage,
+            $fromStage,
+            $oldStatus,
+            $user,
+        ): void {
             if (! $application->exists) {
                 $application->status = self::STATUS_DRAFT;
             }
 
             $application->draft_answers = $answers;
+
+            if ($currentStage) {
+                $application->current_stage_id = $currentStage->id;
+            }
+
             $application->save();
 
             $nextVersion = ((int) $application->versions()->max('version_number')) + 1;
@@ -325,6 +402,16 @@ class ApplicationController extends Controller
 
             $application->status = self::STATUS_REVIEW;
             $application->save();
+
+            $this->recordTransition(
+                $application,
+                $oldStatus,
+                self::STATUS_REVIEW,
+                $oldStatus === self::STATUS_REVISION ? 'resubmitted' : 'submitted',
+                $user,
+                $fromStage,
+                $currentStage,
+            );
         });
 
         return response()->json([
@@ -332,13 +419,195 @@ class ApplicationController extends Controller
         ]);
     }
 
+    // 01.07 переход заявки организатором по этапам: следующий этап, возврат на исправление или отклонение
+    public function transition(Request $request, Application $application): JsonResponse
+    {
+        $user = $request->user();
+
+        if (! $this->canManage($user)) {
+            return response()->json([
+                'message' => 'Недостаточно прав для перевода заявки по этапам.',
+            ], 403);
+        }
+
+        $validated = $request->validate([
+            'action' => ['required', 'in:next_stage,revision,reject'],
+            'stage_id' => ['nullable', 'integer'],
+            'status' => ['nullable', 'string', 'max:30'],
+        ]);
+
+        if (! $application->versions()->exists()) {
+            return response()->json([
+                'message' => 'Нельзя перевести черновик, который еще не отправлен.',
+            ], 422);
+        }
+
+        $stages = SelectionStage::where('event_id', $application->event_id)
+            ->orderBy('sort_order')
+            ->orderBy('id')
+            ->get();
+
+        if ($stages->isEmpty()) {
+            return response()->json([
+                'message' => 'Для мероприятия не настроены этапы отбора.',
+            ], 422);
+        }
+
+        if (in_array($application->status, self::TERMINAL_STATUSES, true)) {
+            return response()->json([
+                'message' => 'Заявка уже завершена, переходы по этапам недоступны.',
+            ], 422);
+        }
+
+        $currentStage = $application->current_stage_id
+            ? $stages->firstWhere('id', $application->current_stage_id)
+            : null;
+        $currentStage = $currentStage ?? $stages->first();
+
+        $action = $validated['action'];
+        $oldStatus = $application->status;
+
+        if ($action === 'next_stage') {
+            if ($application->status === self::STATUS_REVISION) {
+                return response()->json([
+                    'message' => 'Заявка ожидает исправления от участника и пока не может быть переведена дальше.',
+                ], 422);
+            }
+
+            $currentIndex = $stages->search(
+                fn (SelectionStage $stage): bool => $stage->id === $currentStage->id,
+            );
+            $nextStage = $currentIndex === false ? null : $stages->get($currentIndex + 1);
+
+            if (! $nextStage) {
+                return response()->json([
+                    'message' => 'Заявка уже находится на последнем этапе отбора.',
+                ], 422);
+            }
+
+            $targetStageId = isset($validated['stage_id']) ? (int) $validated['stage_id'] : 0;
+            $targetStage = $stages->firstWhere('id', $targetStageId);
+
+            if (! $targetStage) {
+                return response()->json([
+                    'message' => 'Выбранный этап не относится к мероприятию заявки.',
+                ], 422);
+            }
+
+            if ($targetStage->id !== $nextStage->id) {
+                if ($targetStage->sort_order > $nextStage->sort_order) {
+                    return response()->json([
+                        'message' => "Нельзя пропустить обязательный этап «{$nextStage->title}». Переход возможен только на следующий этап.",
+                    ], 422);
+                }
+
+                return response()->json([
+                    'message' => 'Переход возможен только на следующий этап последовательности.',
+                ], 422);
+            }
+
+            $allowedStatuses = $targetStage->allowed_statuses ?? [];
+            $targetStatus = $validated['status'] ?? ($allowedStatuses[0] ?? null);
+
+            if (! $targetStatus || ! in_array($targetStatus, $allowedStatuses, true)) {
+                $available = empty($allowedStatuses)
+                    ? 'нет'
+                    : implode(', ', $allowedStatuses);
+
+                return response()->json([
+                    'message' => "Статус «{$targetStatus}» не разрешен на этапе «{$targetStage->title}». Доступные статусы: {$available}.",
+                ], 422);
+            }
+
+            $application->update([
+                'status' => $targetStatus,
+                'current_stage_id' => $targetStage->id,
+            ]);
+
+            $this->recordTransition(
+                $application,
+                $oldStatus,
+                $targetStatus,
+                'next_stage',
+                $user,
+                $currentStage,
+                $targetStage,
+            );
+        }
+
+        if ($action === 'revision') {
+            if ($application->status === self::STATUS_REVISION) {
+                return response()->json([
+                    'message' => 'Заявка уже находится на исправлении.',
+                ], 422);
+            }
+
+            if (! in_array(self::STATUS_REVISION, $currentStage->allowed_statuses ?? [], true)) {
+                return response()->json([
+                    'message' => "На этапе «{$currentStage->title}» возврат на исправление не предусмотрен.",
+                ], 422);
+            }
+
+            $application->update([
+                'status' => self::STATUS_REVISION,
+                'current_stage_id' => $currentStage->id,
+            ]);
+
+            $this->recordTransition(
+                $application,
+                $oldStatus,
+                self::STATUS_REVISION,
+                'revision',
+                $user,
+                $currentStage,
+                $currentStage,
+            );
+        }
+
+        if ($action === 'reject') {
+            if (! in_array(self::STATUS_REJECTED, $currentStage->allowed_statuses ?? [], true)) {
+                return response()->json([
+                    'message' => "На этапе «{$currentStage->title}» отклонение заявки не предусмотрено.",
+                ], 422);
+            }
+
+            $application->update([
+                'status' => self::STATUS_REJECTED,
+                'current_stage_id' => $currentStage->id,
+            ]);
+
+            $this->recordTransition(
+                $application,
+                $oldStatus,
+                self::STATUS_REJECTED,
+                'rejected',
+                $user,
+                $currentStage,
+                $currentStage,
+            );
+        }
+
+        return response()->json([
+            'data' => $this->loadApplication($application),
+        ]);
+    }
+
     // 01.06 организатор меняет статус поданной заявки в том числе возвращает ее на исправление
+    // 01.07 ручная смена статуса оставлена только для мероприятий без настроенных этапов отбора
     public function updateStatus(Request $request, Application $application): JsonResponse
     {
-        if (! $this->canManage($request->user())) {
+        $user = $request->user();
+
+        if (! $this->canManage($user)) {
             return response()->json([
                 'message' => 'Недостаточно прав для изменения статуса заявки.',
             ], 403);
+        }
+
+        if (SelectionStage::where('event_id', $application->event_id)->exists()) {
+            return response()->json([
+                'message' => 'Для мероприятия настроены этапы отбора, используйте перевод заявки по этапам.',
+            ], 422);
         }
 
         $validated = $request->validate([
@@ -351,9 +620,20 @@ class ApplicationController extends Controller
             ], 422);
         }
 
+        $oldStatus = $application->status;
         $application->update([
             'status' => $validated['status'],
         ]);
+
+        if ($oldStatus !== $validated['status']) {
+            $this->recordTransition(
+                $application,
+                $oldStatus,
+                $validated['status'],
+                'status_changed',
+                $user,
+            );
+        }
 
         return response()->json([
             'data' => $this->loadApplication($application),

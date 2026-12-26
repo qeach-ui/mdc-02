@@ -36,18 +36,42 @@ export type ApplicationVersion = {
   createdAt: string
 }
 
+export type ApplicationTransitionAction =
+  | 'submitted'
+  | 'resubmitted'
+  | 'next_stage'
+  | 'revision'
+  | 'rejected'
+  | 'status_changed'
+
+export type ApplicationTransition = {
+  id: string
+  applicationId: string
+  fromStageTitle: string | null
+  toStageTitle: string | null
+  fromStatus: ApplicationStatus
+  toStatus: ApplicationStatus
+  action: ApplicationTransitionAction
+  userName: string
+  userRole: string
+  createdAt: string
+}
+
 export type ApplicationItem = {
   id: string
   eventId: string
   nominationId: string
   userId: string
   status: ApplicationStatus
+  currentStageId: string | null
+  currentStageTitle: string
   draftAnswers: ApplicationAnswers
   userName: string
   userEmail: string
   nominationTitle: string
   nominationCategory: string
   versions: ApplicationVersion[]
+  transitions: ApplicationTransition[]
   createdAt: string
   updatedAt: string
 }

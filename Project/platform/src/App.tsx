@@ -4,6 +4,7 @@
 // 01.04 авторизация пользователей и загрузка, создание и редактирование мероприятий через Laravel API
 // 01.05 подключен раздел "номинации": загрузка номинаций и полей формы только для текущего выбранного мероприятия
 // 01.06 подключен раздел "заявки": черновики, отправка, версии, файлы и смена статуса организатором
+// 01.07 добавлены этапы отбора мероприятия, переходы заявок по этапам и история переходов
 
 import { useEffect, useState } from 'react'
 import { TopBar } from './components/TopBar'
@@ -21,33 +22,41 @@ import {
   createEventRequest,
   createFormFieldRequest,
   createNominationRequest,
+  createStageRequest,
   deleteFormFieldRequest,
   deleteNominationRequest,
+  deleteStageRequest,
   downloadApplicationVersionFileRequest,
   getApplicationsRequest,
   getEventsRequest,
   getMeRequest,
   getNominationsRequest,
   getSavedToken,
+  getStagesRequest,
   loginRequest,
   logoutRequest,
   saveApplicationDraftRequest,
   saveToken,
   submitApplicationRequest,
+  transitionApplicationRequest,
   updateApplicationStatusRequest,
   updateEventRequest,
+  updateStageRequest,
   uploadApplicationFileRequest,
 } from './services/api'
 import type {
   ApplicationPayload,
+  ApplicationTransitionPayload,
   EventPayload,
   FormFieldPayload,
   NominationPayload,
+  StagePayload,
 } from './services/api'
 import { canUserManageEvents, ROLE_LABELS } from './types/auth'
 import type { User } from './types/auth'
 import type { ApplicationItem, ApplicationStatus } from './types/application'
 import type { Nomination } from './types/nomination'
+import type { SelectionStage } from './types/stage'
 import './App.css'
 
 type SectionContent = {
@@ -134,6 +143,11 @@ export default function App() {
   const [isLoadingApplications, setIsLoadingApplications] = useState<boolean>(false)
   const [applicationsError, setApplicationsError] = useState<string>('')
   const [applicationsRefreshKey, setApplicationsRefreshKey] = useState<number>(0)
+
+  // 01.07 этапы отбора активного мероприятия для организатора
+  const [stages, setStages] = useState<SelectionStage[]>([])
+  const [isLoadingStages, setIsLoadingStages] = useState<boolean>(false)
+  const [stagesError, setStagesError] = useState<string>('')
 
   useEffect(() => {
     if (!token) {
@@ -267,6 +281,51 @@ export default function App() {
     }
   }, [token, activeEventId, currentUser?.role, applicationsRefreshKey])
 
+  // 01.07 при смене активного мероприятия загружаем его этапы отбора для организатора
+  useEffect(() => {
+    const canManageStages = currentUser
+      ? canUserManageEvents(currentUser.role)
+      : false
+
+    if (!token || !activeEventId || !canManageStages) {
+      setStages([])
+      setIsLoadingStages(false)
+      setStagesError('')
+      return
+    }
+
+    let cancelled = false
+
+    async function loadStages(authToken: string, eventId: string) {
+      setIsLoadingStages(true)
+      setStagesError('')
+
+      try {
+        const loaded = await getStagesRequest(authToken, eventId)
+        if (!cancelled) {
+          setStages(loaded)
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setStages([])
+          setStagesError(
+            err instanceof Error ? err.message : 'Не удалось загрузить этапы отбора.',
+          )
+        }
+      } finally {
+        if (!cancelled) {
+          setIsLoadingStages(false)
+        }
+      }
+    }
+
+    void loadStages(token, activeEventId)
+
+    return () => {
+      cancelled = true
+    }
+  }, [token, activeEventId, currentUser?.role])
+
   async function handleLogin(email: string, password: string) {
     const result = await loginRequest(email, password)
     saveToken(result.token)
@@ -290,6 +349,8 @@ export default function App() {
     setNominations([])
     setApplications([])
     setApplicationsError('')
+    setStages([])
+    setStagesError('')
   }
 
   // 01.04 создание мероприятия через POST /api/events — сразу добавляем его в список и делаем активным
@@ -398,6 +459,58 @@ export default function App() {
     setApplications((prev) =>
       prev.map((item) => (item.id === updated.id ? updated : item)),
     )
+  }
+
+  // 01.07 сортировка этапов по порядку прохождения внутри мероприятия
+  function sortStages(items: SelectionStage[]): SelectionStage[] {
+    return [...items].sort(
+      (a, b) => a.sortOrder - b.sortOrder || Number(a.id) - Number(b.id),
+    )
+  }
+
+  // 01.07 создание, изменение и удаление этапов отбора активного мероприятия
+  async function handleCreateStage(payload: StagePayload): Promise<void> {
+    if (!token || !activeEventId) throw new Error('Нет активной сессии.')
+
+    const created = await createStageRequest(token, activeEventId, payload)
+    setStages((prev) => sortStages([...prev, created]))
+  }
+
+  async function handleUpdateStage(
+    stageId: string,
+    payload: StagePayload,
+  ): Promise<void> {
+    if (!token) throw new Error('Нет активной сессии.')
+
+    const updated = await updateStageRequest(token, stageId, payload)
+    setStages((prev) =>
+      sortStages(prev.map((item) => (item.id === updated.id ? updated : item))),
+    )
+  }
+
+  async function handleDeleteStage(stageId: string): Promise<void> {
+    if (!token) throw new Error('Нет активной сессии.')
+
+    await deleteStageRequest(token, stageId)
+    setStages((prev) => prev.filter((item) => item.id !== stageId))
+  }
+
+  // 01.07 переход заявки на следующий этап, возврат на исправление или отклонение
+  async function handleTransitionApplication(
+    applicationId: string,
+    payload: ApplicationTransitionPayload,
+  ): Promise<ApplicationItem> {
+    if (!token) throw new Error('Нет активной сессии.')
+
+    const updated = await transitionApplicationRequest(
+      token,
+      applicationId,
+      payload,
+    )
+    setApplications((prev) =>
+      prev.map((item) => (item.id === updated.id ? updated : item)),
+    )
+    return updated
   }
 
   // 01.06 загрузка и скачивание файлов заявки через API с токеном
@@ -546,12 +659,19 @@ export default function App() {
               applicationsError={applicationsError}
               currentUser={currentUser}
               canManage={canManage}
+              stages={stages}
+              isLoadingStages={isLoadingStages}
+              stagesError={stagesError}
               onRefreshApplications={() =>
                 setApplicationsRefreshKey((prev) => prev + 1)
               }
               onSaveDraft={handleSaveApplicationDraft}
               onSubmitApplication={handleSubmitApplication}
               onUpdateStatus={handleUpdateApplicationStatus}
+              onCreateStage={handleCreateStage}
+              onUpdateStage={handleUpdateStage}
+              onDeleteStage={handleDeleteStage}
+              onTransitionApplication={handleTransitionApplication}
               onUploadFile={handleUploadApplicationFile}
               onDownloadFile={handleDownloadApplicationFile}
             />
