@@ -1,0 +1,352 @@
+.nominations-wrapper {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.nominations-context-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.nominations-context-bar__event {
+  padding: 6px 14px;
+  border-radius: 999px;
+  background-color: #eff6ff;
+  color: #1d4ed8;
+  font-size: 13px;
+}
+
+.nominations-readonly-note {
+  font-size: 13px;
+  color: #64748b;
+}
+
+.nominations-btn {
+  padding: 8px 14px;
+  border-radius: 8px;
+  border: 1px solid #cbd5e1;
+  background-color: #ffffff;
+  color: #1e293b;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.nominations-btn:hover {
+  background-color: #f1f5f9;
+}
+
+.nominations-btn--primary {
+  background-color: #2563eb;
+  border-color: #2563eb;
+  color: #ffffff;
+}
+
+.nominations-btn--primary:hover {
+  background-color: #1d4ed8;
+}
+
+.nominations-btn--danger {
+  border-color: #fecaca;
+  color: #b91c1c;
+}
+
+.nominations-btn--danger:hover {
+  background-color: #fef2f2;
+}
+
+.nomination-form,
+.form-builder-col {
+  background-color: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.nomination-form__title,
+.nominations-col-title,
+.form-builder__title,
+.add-field-form__title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.nomination-form__grid,
+.add-field-form__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.nomination-form__field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  color: #334155;
+}
+
+.nomination-form__field input,
+.nomination-form__field select,
+.nomination-form__field textarea {
+  padding: 8px 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  font-size: 14px;
+  font-family: inherit;
+}
+
+.nomination-form__actions {
+  display: flex;
+  gap: 10px;
+}
+
+.nominations-layout {
+  display: grid;
+  grid-template-columns: minmax(280px, 1fr) minmax(0, 1.4fr);
+  gap: 20px;
+  align-items: start;
+}
+
+.nominations-list-col {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.nominations-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.nomination-card {
+  background-color: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.nomination-card--active {
+  border-color: #2563eb;
+  background-color: #f8fbff;
+}
+
+.nomination-card__top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.nomination-card__category {
+  padding: 3px 10px;
+  border-radius: 999px;
+  background-color: #eff6ff;
+  color: #1d4ed8;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.nomination-card__count {
+  font-size: 12px;
+  color: #64748b;
+}
+
+.nomination-card__title {
+  margin: 0;
+  font-size: 15px;
+  color: #0f172a;
+}
+
+.nomination-card__desc,
+.nomination-card__req {
+  margin: 0;
+  font-size: 13px;
+  color: #475569;
+}
+
+.nomination-card__actions {
+  display: flex;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.form-builder__header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  flex-wrap: wrap;
+  border-bottom: 1px solid #e2e8f0;
+  padding-bottom: 12px;
+}
+
+.form-builder__eyebrow {
+  font-size: 12px;
+  color: #64748b;
+}
+
+.form-builder__tabs {
+  display: flex;
+  gap: 6px;
+}
+
+.form-tab {
+  padding: 7px 12px;
+  border-radius: 8px;
+  border: 1px solid #cbd5e1;
+  background-color: #ffffff;
+  color: #334155;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.form-tab--active {
+  background-color: #eff6ff;
+  border-color: #2563eb;
+  color: #1d4ed8;
+  font-weight: 600;
+}
+
+.form-builder__body,
+.form-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.field-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.field-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  background-color: #f8fafc;
+}
+
+.field-item__label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.field-item__meta {
+  font-size: 12px;
+  color: #64748b;
+  margin-top: 2px;
+}
+
+.field-badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background-color: #e2e8f0;
+  color: #475569;
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.field-badge--required {
+  background-color: #fee2e2;
+  color: #b91c1c;
+}
+
+.add-field-form {
+  border-top: 1px solid #e2e8f0;
+  padding-top: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.add-field-form__checkbox,
+.preview-consent {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  color: #334155;
+}
+
+.form-preview__notice {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background-color: #f8fafc;
+  border: 1px dashed #cbd5e1;
+  font-size: 13px;
+  color: #475569;
+}
+
+.preview-req-mark {
+  font-size: 12px;
+  color: #64748b;
+  font-weight: 400;
+}
+
+.preview-result {
+  padding: 10px 12px;
+  border-radius: 8px;
+  font-size: 13px;
+}
+
+.preview-result--ok {
+  background-color: #f0fdf4;
+  border: 1px solid #bbf7d0;
+  color: #166534;
+}
+
+.preview-result--error,
+.nominations-error {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background-color: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #b91c1c;
+  font-size: 13px;
+}
+
+.nominations-empty {
+  padding: 24px;
+  background-color: #ffffff;
+  border: 1px dashed #cbd5e1;
+  border-radius: 10px;
+  text-align: center;
+  color: #64748b;
+  font-size: 14px;
+}
+
+@media (max-width: 1024px) {
+  .nominations-layout,
+  .nomination-form__grid,
+  .add-field-form__grid {
+    grid-template-columns: 1fr;
+  }
+}

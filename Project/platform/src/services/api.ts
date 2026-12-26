@@ -1,7 +1,9 @@
 // 01.04 отдельный слой сервисов для запросов к Laravel API (вход, список, создание и обновление мероприятий)
+// 01.05 добавлены запросы для номинаций и настройки полей формы заявки выбранного мероприятия
 
 import type { EventStatus, FestivalEvent } from '../data/events'
 import type { User } from '../types/auth'
+import type { FormFieldItem, FormFieldType, Nomination } from '../types/nomination'
 
 const TOKEN_STORAGE_KEY = 'festival_platform_token'
 
@@ -16,6 +18,20 @@ export type EventPayload = {
   description: string
 }
 
+export type NominationPayload = {
+  category: string
+  title: string
+  description: string
+  requirements: string
+}
+
+export type FormFieldPayload = {
+  label: string
+  type: FormFieldType
+  isRequired: boolean
+  options: string[]
+}
+
 type ApiEvent = {
   id: number
   title: string
@@ -26,6 +42,26 @@ type ApiEvent = {
   status: EventStatus
   summary: string | null
   description: string
+}
+
+type ApiFormField = {
+  id: number
+  nomination_id: number
+  label: string
+  type: FormFieldType
+  is_required: boolean
+  options: string[] | null
+  sort_order: number
+}
+
+type ApiNomination = {
+  id: number
+  event_id: number
+  category: string
+  title: string
+  description: string
+  requirements: string
+  form_fields?: ApiFormField[]
 }
 
 function mapApiEvent(item: ApiEvent): FestivalEvent {
@@ -39,6 +75,30 @@ function mapApiEvent(item: ApiEvent): FestivalEvent {
     status: item.status,
     summary: item.summary ?? '',
     description: item.description,
+  }
+}
+
+function mapApiFormField(item: ApiFormField): FormFieldItem {
+  return {
+    id: String(item.id),
+    nominationId: String(item.nomination_id),
+    label: item.label,
+    type: item.type,
+    isRequired: Boolean(item.is_required),
+    options: item.options ?? [],
+    sortOrder: item.sort_order,
+  }
+}
+
+function mapApiNomination(item: ApiNomination): Nomination {
+  return {
+    id: String(item.id),
+    eventId: String(item.event_id),
+    category: item.category,
+    title: item.title,
+    description: item.description,
+    requirements: item.requirements,
+    formFields: (item.form_fields ?? []).map(mapApiFormField),
   }
 }
 
@@ -161,4 +221,72 @@ export async function updateEventRequest(
     token,
   )
   return mapApiEvent(result.data)
+}
+
+// 01.05 загрузка номинаций и их полей формы только для выбранного мероприятия
+export async function getNominationsRequest(
+  token: string,
+  eventId: string,
+): Promise<Nomination[]> {
+  const result = await apiRequest<{ data: ApiNomination[] }>(
+    `/events/${eventId}/nominations`,
+    { method: 'GET' },
+    token,
+  )
+  return result.data.map(mapApiNomination)
+}
+
+// 01.05 создание новой номинации внутри мероприятия
+export async function createNominationRequest(
+  token: string,
+  eventId: string,
+  payload: NominationPayload,
+): Promise<Nomination> {
+  const result = await apiRequest<{ data: ApiNomination }>(
+    `/events/${eventId}/nominations`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+    token,
+  )
+  return mapApiNomination(result.data)
+}
+
+// 01.05 удаление номинации
+export async function deleteNominationRequest(
+  token: string,
+  nominationId: string,
+): Promise<void> {
+  await apiRequest(`/nominations/${nominationId}`, { method: 'DELETE' }, token)
+}
+
+// 01.05 добавление поля формы заявки в выбранную номинацию
+export async function createFormFieldRequest(
+  token: string,
+  nominationId: string,
+  payload: FormFieldPayload,
+): Promise<FormFieldItem> {
+  const result = await apiRequest<{ data: ApiFormField }>(
+    `/nominations/${nominationId}/fields`,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        label: payload.label,
+        type: payload.type,
+        is_required: payload.isRequired,
+        options: payload.type === 'select' ? payload.options : null,
+      }),
+    },
+    token,
+  )
+  return mapApiFormField(result.data)
+}
+
+// 01.05 удаление поля формы
+export async function deleteFormFieldRequest(
+  token: string,
+  fieldId: string,
+): Promise<void> {
+  await apiRequest(`/form-fields/${fieldId}`, { method: 'DELETE' }, token)
 }

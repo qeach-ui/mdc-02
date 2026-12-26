@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Event extends Model
 {
@@ -17,4 +18,10 @@ class Event extends Model
         'description',
         'created_by',
     ];
+
+    // 01.05 связь один-ко-многим: у одного мероприятия может быть несколько номинаций
+    public function nominations(): HasMany
+    {
+        return $this->hasMany(Nomination::class);
+    }
 }

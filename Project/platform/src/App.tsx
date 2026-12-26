@@ -2,6 +2,7 @@
 // 01.02 добавлено переключение разделов через useState
 // 01.03 добавлен список демонстрационных мероприятий и выбор активного события через useState
 // 01.04 авторизация пользователей и загрузка, создание и редактирование мероприятий через Laravel API
+// 01.05 подключен раздел "номинации": загрузка номинаций и полей формы только для текущего выбранного мероприятия
 
 import { useEffect, useState } from 'react'
 import { TopBar } from './components/TopBar'
@@ -10,22 +11,33 @@ import type { NavSection, SectionId } from './components/Sidebar'
 import { WorkspaceArea } from './components/WorkspaceArea'
 import type { SummaryBlock } from './components/WorkspaceArea'
 import { EventsSection } from './components/EventsSection'
+import { NominationsSection } from './components/NominationsSection'
 import { LoginForm } from './components/LoginForm'
 import type { FestivalEvent } from './data/events'
 import {
   clearToken,
   createEventRequest,
+  createFormFieldRequest,
+  createNominationRequest,
+  deleteFormFieldRequest,
+  deleteNominationRequest,
   getEventsRequest,
   getMeRequest,
+  getNominationsRequest,
   getSavedToken,
   loginRequest,
   logoutRequest,
   saveToken,
   updateEventRequest,
 } from './services/api'
-import type { EventPayload } from './services/api'
+import type {
+  EventPayload,
+  FormFieldPayload,
+  NominationPayload,
+} from './services/api'
 import { canUserManageEvents, ROLE_LABELS } from './types/auth'
 import type { User } from './types/auth'
+import type { Nomination } from './types/nomination'
 import './App.css'
 
 type SectionContent = {
@@ -86,31 +98,6 @@ const NAV_ITEMS: NavSection[] = PLATFORM_SECTIONS.map((section) => ({
   label: section.label,
 }))
 
-// Заглушки для заявок, номинаций и жюри. данных и подсчётов на этом этапе нет, поэтому везде стоит "нет данных"
-const SUMMARY_BLOCKS: SummaryBlock[] = [
-  {
-    id: 'applications',
-    title: 'Заявки',
-    statusText: 'Нет данных',
-    description:
-      'Здесь появится сводная информация о поступивших заявках, статусах проверки и версиях.',
-  },
-  {
-    id: 'nominations',
-    title: 'Номинации',
-    statusText: 'Нет данных',
-    description:
-      'Здесь будет отображаться сводка по категориям, номинациям и лимитам участников.',
-  },
-  {
-    id: 'jury',
-    title: 'Работа жюри',
-    statusText: 'Нет данных',
-    description:
-      'Здесь появится информация о назначенных судьях, критериях и прогрессе оценивания.',
-  },
-]
-
 export default function App() {
   // 01.04 хранение токена и данных вошедшего пользователя, без входа показывается форма LoginForm
   const [token, setToken] = useState<string | null>(() => getSavedToken())
@@ -126,6 +113,11 @@ export default function App() {
   const [activeEventId, setActiveEventId] = useState<string>('')
   const [isLoadingEvents, setIsLoadingEvents] = useState<boolean>(false)
   const [loadError, setLoadError] = useState<string>('')
+
+  // 01.05 номинации и поля формы всегда привязаны к текущему активному мероприятию
+  const [nominations, setNominations] = useState<Nomination[]>([])
+  const [isLoadingNominations, setIsLoadingNominations] = useState<boolean>(false)
+  const [nominationsError, setNominationsError] = useState<string>('')
 
   useEffect(() => {
     if (!token) {
@@ -175,6 +167,45 @@ export default function App() {
     }
   }, [token])
 
+  // 01.05 при смене активного мероприятия загружаем с сервера только его номинации и формы
+  useEffect(() => {
+    if (!token || !activeEventId) {
+      setNominations([])
+      return
+    }
+
+    let cancelled = false
+
+    async function loadNominations(authToken: string, eventId: string) {
+      setIsLoadingNominations(true)
+      setNominationsError('')
+
+      try {
+        const loaded = await getNominationsRequest(authToken, eventId)
+        if (!cancelled) {
+          setNominations(loaded)
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setNominations([])
+          setNominationsError(
+            err instanceof Error ? err.message : 'Не удалось загрузить номинации.',
+          )
+        }
+      } finally {
+        if (!cancelled) {
+          setIsLoadingNominations(false)
+        }
+      }
+    }
+
+    void loadNominations(token, activeEventId)
+
+    return () => {
+      cancelled = true
+    }
+  }, [token, activeEventId])
+
   async function handleLogin(email: string, password: string) {
     const result = await loginRequest(email, password)
     saveToken(result.token)
@@ -195,6 +226,7 @@ export default function App() {
     setCurrentUser(null)
     setEvents([])
     setActiveEventId('')
+    setNominations([])
   }
 
   // 01.04 создание мероприятия через POST /api/events — сразу добавляем его в список и делаем активным
@@ -213,6 +245,51 @@ export default function App() {
       prev.map((item) => (item.id === eventId ? updated : item)),
     )
     setActiveEventId(updated.id)
+  }
+
+  // 01.05 создание и удаление номинаций и полей формы выбранного мероприятия
+  async function handleCreateNomination(payload: NominationPayload) {
+    if (!token || !activeEventId) return
+    const created = await createNominationRequest(token, activeEventId, payload)
+    setNominations((prev) => [...prev, created])
+  }
+
+  async function handleDeleteNomination(nominationId: string) {
+    if (!token) return
+    await deleteNominationRequest(token, nominationId)
+    setNominations((prev) => prev.filter((item) => item.id !== nominationId))
+  }
+
+  async function handleCreateField(
+    nominationId: string,
+    payload: FormFieldPayload,
+  ) {
+    if (!token) return
+    const createdField = await createFormFieldRequest(token, nominationId, payload)
+    setNominations((prev) =>
+      prev.map((nomination) =>
+        nomination.id === nominationId
+          ? { ...nomination, formFields: [...nomination.formFields, createdField] }
+          : nomination,
+      ),
+    )
+  }
+
+  async function handleDeleteField(nominationId: string, fieldId: string) {
+    if (!token) return
+    await deleteFormFieldRequest(token, fieldId)
+    setNominations((prev) =>
+      prev.map((nomination) =>
+        nomination.id === nominationId
+          ? {
+              ...nomination,
+              formFields: nomination.formFields.filter(
+                (field) => field.id !== fieldId,
+              ),
+            }
+          : nomination,
+      ),
+    )
   }
 
   if (isAuthChecking) {
@@ -234,6 +311,32 @@ export default function App() {
 
   const activeEventName = activeEvent ? activeEvent.title : 'Мероприятие не выбрано'
   const canManage = canUserManageEvents(currentUser.role)
+
+  // Заглушки для заявок, номинаций и жюри. На этапе 01.05 для номинаций уже показываем количество в выбранном мероприятии
+  const summaryBlocks: SummaryBlock[] = [
+    {
+      id: 'applications',
+      title: 'Заявки',
+      statusText: 'Нет данных',
+      description:
+        'Здесь появится сводная информация о поступивших заявках, статусах проверки и версиях.',
+    },
+    {
+      id: 'nominations',
+      title: 'Номинации',
+      statusText:
+        nominations.length > 0 ? `Всего: ${nominations.length}` : 'Нет данных',
+      description:
+        'Структура категорий, номинаций и форм заявок выбранного мероприятия.',
+    },
+    {
+      id: 'jury',
+      title: 'Работа жюри',
+      statusText: 'Нет данных',
+      description:
+        'Здесь появится информация о назначенных судьях, критериях и прогрессе оценивания.',
+    },
+  ]
 
   return (
     <div className="app-shell">
@@ -259,7 +362,7 @@ export default function App() {
           activeEventName={activeEventName}
           placeholderTitle={activeSection.placeholderTitle}
           placeholderText={activeSection.placeholderText}
-          summaryBlocks={SUMMARY_BLOCKS}
+          summaryBlocks={summaryBlocks}
         >
           {/* 01.03 для раздела "Мероприятия" выводим рабочий компонент EventsSection для остальных разделов остаётся заглушка с названием выбранного мероприятия */}
           {activeSectionId === 'events' ? (
@@ -277,6 +380,22 @@ export default function App() {
                 onUpdateEvent={handleUpdateEvent}
               />
             )
+          ) : null}
+
+          {/* 01.05 для раздела "номинации" выводим рабочий компонент NominationsSection с привязкой к текущему мероприятию */}
+          {activeSectionId === 'nominations' ? (
+            <NominationsSection
+              eventName={activeEventName}
+              hasActiveEvent={Boolean(activeEvent)}
+              nominations={nominations}
+              isLoading={isLoadingNominations}
+              loadError={nominationsError}
+              canManage={canManage}
+              onCreateNomination={handleCreateNomination}
+              onDeleteNomination={handleDeleteNomination}
+              onCreateField={handleCreateField}
+              onDeleteField={handleDeleteField}
+            />
           ) : null}
         </WorkspaceArea>
       </div>
