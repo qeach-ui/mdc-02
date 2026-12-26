@@ -3,6 +3,7 @@
 // 01.03 добавлен список демонстрационных мероприятий и выбор активного события через useState
 // 01.04 авторизация пользователей и загрузка, создание и редактирование мероприятий через Laravel API
 // 01.05 подключен раздел "номинации": загрузка номинаций и полей формы только для текущего выбранного мероприятия
+// 01.06 подключен раздел "заявки": черновики, отправка, версии, файлы и смена статуса организатором
 
 import { useEffect, useState } from 'react'
 import { TopBar } from './components/TopBar'
@@ -12,6 +13,7 @@ import { WorkspaceArea } from './components/WorkspaceArea'
 import type { SummaryBlock } from './components/WorkspaceArea'
 import { EventsSection } from './components/EventsSection'
 import { NominationsSection } from './components/NominationsSection'
+import { ApplicationsSection } from './components/ApplicationsSection'
 import { LoginForm } from './components/LoginForm'
 import type { FestivalEvent } from './data/events'
 import {
@@ -21,22 +23,30 @@ import {
   createNominationRequest,
   deleteFormFieldRequest,
   deleteNominationRequest,
+  downloadApplicationVersionFileRequest,
+  getApplicationsRequest,
   getEventsRequest,
   getMeRequest,
   getNominationsRequest,
   getSavedToken,
   loginRequest,
   logoutRequest,
+  saveApplicationDraftRequest,
   saveToken,
+  submitApplicationRequest,
+  updateApplicationStatusRequest,
   updateEventRequest,
+  uploadApplicationFileRequest,
 } from './services/api'
 import type {
+  ApplicationPayload,
   EventPayload,
   FormFieldPayload,
   NominationPayload,
 } from './services/api'
 import { canUserManageEvents, ROLE_LABELS } from './types/auth'
 import type { User } from './types/auth'
+import type { ApplicationItem, ApplicationStatus } from './types/application'
 import type { Nomination } from './types/nomination'
 import './App.css'
 
@@ -118,6 +128,12 @@ export default function App() {
   const [nominations, setNominations] = useState<Nomination[]>([])
   const [isLoadingNominations, setIsLoadingNominations] = useState<boolean>(false)
   const [nominationsError, setNominationsError] = useState<string>('')
+
+  // 01.06 заявки участников по активному мероприятию: участник видит свои, организатор все поданные
+  const [applications, setApplications] = useState<ApplicationItem[]>([])
+  const [isLoadingApplications, setIsLoadingApplications] = useState<boolean>(false)
+  const [applicationsError, setApplicationsError] = useState<string>('')
+  const [applicationsRefreshKey, setApplicationsRefreshKey] = useState<number>(0)
 
   useEffect(() => {
     if (!token) {
@@ -206,6 +222,51 @@ export default function App() {
     }
   }, [token, activeEventId])
 
+  // 01.06 при смене активного мероприятия или после обновления загружаем заявки текущего мероприятия
+  useEffect(() => {
+    const canViewApplications =
+      currentUser?.role === 'participant' ||
+      (currentUser ? canUserManageEvents(currentUser.role) : false)
+
+    if (!token || !activeEventId || !canViewApplications) {
+      setApplications([])
+      setIsLoadingApplications(false)
+      setApplicationsError('')
+      return
+    }
+
+    let cancelled = false
+
+    async function loadApplications(authToken: string, eventId: string) {
+      setIsLoadingApplications(true)
+      setApplicationsError('')
+
+      try {
+        const loaded = await getApplicationsRequest(authToken, eventId)
+        if (!cancelled) {
+          setApplications(loaded)
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setApplications([])
+          setApplicationsError(
+            err instanceof Error ? err.message : 'Не удалось загрузить заявки.',
+          )
+        }
+      } finally {
+        if (!cancelled) {
+          setIsLoadingApplications(false)
+        }
+      }
+    }
+
+    void loadApplications(token, activeEventId)
+
+    return () => {
+      cancelled = true
+    }
+  }, [token, activeEventId, currentUser?.role, applicationsRefreshKey])
+
   async function handleLogin(email: string, password: string) {
     const result = await loginRequest(email, password)
     saveToken(result.token)
@@ -227,6 +288,8 @@ export default function App() {
     setEvents([])
     setActiveEventId('')
     setNominations([])
+    setApplications([])
+    setApplicationsError('')
   }
 
   // 01.04 создание мероприятия через POST /api/events — сразу добавляем его в список и делаем активным
@@ -292,6 +355,69 @@ export default function App() {
     )
   }
 
+  // 01.06 сохранение черновика, отправка заявки и смена статуса организатором
+  async function handleSaveApplicationDraft(
+    payload: ApplicationPayload,
+  ): Promise<ApplicationItem> {
+    if (!token) throw new Error('Нет активной сессии.')
+
+    const saved = await saveApplicationDraftRequest(token, payload)
+    setApplications((prev) =>
+      prev.some((item) => item.id === saved.id)
+        ? prev.map((item) => (item.id === saved.id ? saved : item))
+        : [saved, ...prev],
+    )
+    return saved
+  }
+
+  async function handleSubmitApplication(
+    payload: ApplicationPayload,
+  ): Promise<ApplicationItem> {
+    if (!token) throw new Error('Нет активной сессии.')
+
+    const saved = await submitApplicationRequest(token, payload)
+    setApplications((prev) =>
+      prev.some((item) => item.id === saved.id)
+        ? prev.map((item) => (item.id === saved.id ? saved : item))
+        : [saved, ...prev],
+    )
+    return saved
+  }
+
+  async function handleUpdateApplicationStatus(
+    applicationId: string,
+    status: ApplicationStatus,
+  ): Promise<void> {
+    if (!token) throw new Error('Нет активной сессии.')
+
+    const updated = await updateApplicationStatusRequest(
+      token,
+      applicationId,
+      status,
+    )
+    setApplications((prev) =>
+      prev.map((item) => (item.id === updated.id ? updated : item)),
+    )
+  }
+
+  // 01.06 загрузка и скачивание файлов заявки через API с токеном
+  async function handleUploadApplicationFile(
+    eventId: string,
+    nominationId: string,
+    file: File,
+  ) {
+    if (!token) throw new Error('Нет активной сессии.')
+    return uploadApplicationFileRequest(token, eventId, nominationId, file)
+  }
+
+  async function handleDownloadApplicationFile(
+    versionId: string,
+    fieldId: string,
+  ): Promise<Blob> {
+    if (!token) throw new Error('Нет активной сессии.')
+    return downloadApplicationVersionFileRequest(token, versionId, fieldId)
+  }
+
   if (isAuthChecking) {
     return <div className="app-loading">Проверка сессии...</div>
   }
@@ -311,13 +437,19 @@ export default function App() {
 
   const activeEventName = activeEvent ? activeEvent.title : 'Мероприятие не выбрано'
   const canManage = canUserManageEvents(currentUser.role)
+  const submittedApplicationsCount = applications.filter(
+    (application) => application.versions.length > 0,
+  ).length
 
-  // Заглушки для заявок, номинаций и жюри. На этапе 01.05 для номинаций уже показываем количество в выбранном мероприятии
+  // Заглушки для заявок, номинаций и жюри. На этапе 01.06 показываем количество поданных заявок выбранного мероприятия
   const summaryBlocks: SummaryBlock[] = [
     {
       id: 'applications',
       title: 'Заявки',
-      statusText: 'Нет данных',
+      statusText:
+        submittedApplicationsCount > 0
+          ? `Подано: ${submittedApplicationsCount}`
+          : 'Нет данных',
       description:
         'Здесь появится сводная информация о поступивших заявках, статусах проверки и версиях.',
     },
@@ -395,6 +527,33 @@ export default function App() {
               onDeleteNomination={handleDeleteNomination}
               onCreateField={handleCreateField}
               onDeleteField={handleDeleteField}
+            />
+          ) : null}
+
+          {/* 01.06 для раздела "заявки" выводим форму участника и список заявок организатора */}
+          {activeSectionId === 'applications' ? (
+            <ApplicationsSection
+              eventName={activeEventName}
+              hasActiveEvent={Boolean(activeEvent)}
+              events={events}
+              activeEventId={activeEventId}
+              onSelectEvent={setActiveEventId}
+              nominations={nominations}
+              isLoadingNominations={isLoadingNominations}
+              nominationsError={nominationsError}
+              applications={applications}
+              isLoadingApplications={isLoadingApplications}
+              applicationsError={applicationsError}
+              currentUser={currentUser}
+              canManage={canManage}
+              onRefreshApplications={() =>
+                setApplicationsRefreshKey((prev) => prev + 1)
+              }
+              onSaveDraft={handleSaveApplicationDraft}
+              onSubmitApplication={handleSubmitApplication}
+              onUpdateStatus={handleUpdateApplicationStatus}
+              onUploadFile={handleUploadApplicationFile}
+              onDownloadFile={handleDownloadApplicationFile}
             />
           ) : null}
         </WorkspaceArea>

@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Api\ApplicationController;
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\EventController;
 use App\Http\Controllers\Api\NominationController;
@@ -21,4 +22,12 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::delete('/nominations/{nomination}', [NominationController::class, 'destroy']);
     Route::post('/nominations/{nomination}/fields', [NominationController::class, 'storeField']);
     Route::delete('/form-fields/{formField}', [NominationController::class, 'destroyField']);
+
+    // 01.06 маршруты заявок участников, версий, файлов и смены статуса организатором
+    Route::get('/events/{event}/applications', [ApplicationController::class, 'index']);
+    Route::post('/applications/draft', [ApplicationController::class, 'saveDraft']);
+    Route::post('/applications/submit', [ApplicationController::class, 'submit']);
+    Route::patch('/applications/{application}/status', [ApplicationController::class, 'updateStatus']);
+    Route::post('/applications/upload-file', [ApplicationController::class, 'uploadFile']);
+    Route::get('/application-versions/{applicationVersion}/files/{field}', [ApplicationController::class, 'downloadFile']);
 });

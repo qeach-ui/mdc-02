@@ -1,8 +1,16 @@
 // 01.04 отдельный слой сервисов для запросов к Laravel API (вход, список, создание и обновление мероприятий)
 // 01.05 добавлены запросы для номинаций и настройки полей формы заявки выбранного мероприятия
+// 01.06 добавлены запросы для черновиков, отправки заявок, версий, файлов и смены статуса
 
 import type { EventStatus, FestivalEvent } from '../data/events'
 import type { User } from '../types/auth'
+import type {
+  ApplicationAnswers,
+  ApplicationFileValue,
+  ApplicationItem,
+  ApplicationStatus,
+  ApplicationVersion,
+} from '../types/application'
 import type { FormFieldItem, FormFieldType, Nomination } from '../types/nomination'
 
 const TOKEN_STORAGE_KEY = 'festival_platform_token'
@@ -30,6 +38,13 @@ export type FormFieldPayload = {
   type: FormFieldType
   isRequired: boolean
   options: string[]
+}
+
+// 01.06 данные для сохранения черновика или отправки заявки по выбранной номинации
+export type ApplicationPayload = {
+  eventId: string
+  nominationId: string
+  answers: ApplicationAnswers
 }
 
 type ApiEvent = {
@@ -62,6 +77,37 @@ type ApiNomination = {
   description: string
   requirements: string
   form_fields?: ApiFormField[]
+}
+
+// 01.06 структура ответа API для заявки и ее версии
+type ApiApplicationVersion = {
+  id: number
+  application_id: number
+  version_number: number
+  answers: ApplicationAnswers | null
+  created_at: string
+}
+
+type ApiApplication = {
+  id: number
+  event_id: number
+  nomination_id: number
+  user_id: number
+  status: ApplicationStatus
+  draft_answers: ApplicationAnswers | null
+  created_at: string
+  updated_at: string
+  user?: {
+    id: number
+    name: string
+    email: string
+  }
+  nomination?: {
+    id: number
+    title: string
+    category: string
+  }
+  versions?: ApiApplicationVersion[]
 }
 
 function mapApiEvent(item: ApiEvent): FestivalEvent {
@@ -102,6 +148,38 @@ function mapApiNomination(item: ApiNomination): Nomination {
   }
 }
 
+// 01.06 преобразование версии заявки из ответа API
+function mapApiApplicationVersion(
+  item: ApiApplicationVersion,
+): ApplicationVersion {
+  return {
+    id: String(item.id),
+    applicationId: String(item.application_id),
+    versionNumber: item.version_number,
+    answers: item.answers ?? {},
+    createdAt: item.created_at,
+  }
+}
+
+// 01.06 преобразование заявки из ответа API
+function mapApiApplication(item: ApiApplication): ApplicationItem {
+  return {
+    id: String(item.id),
+    eventId: String(item.event_id),
+    nominationId: String(item.nomination_id),
+    userId: String(item.user_id),
+    status: item.status,
+    draftAnswers: item.draft_answers ?? {},
+    userName: item.user?.name ?? 'Участник',
+    userEmail: item.user?.email ?? '',
+    nominationTitle: item.nomination?.title ?? 'Номинация',
+    nominationCategory: item.nomination?.category ?? '',
+    versions: (item.versions ?? []).map(mapApiApplicationVersion),
+    createdAt: item.created_at,
+    updatedAt: item.updated_at,
+  }
+}
+
 export function getSavedToken(): string | null {
   return localStorage.getItem(TOKEN_STORAGE_KEY)
 }
@@ -121,7 +199,14 @@ async function apiRequest<T>(
 ): Promise<T> {
   const headers: Record<string, string> = {
     Accept: 'application/json',
-    'Content-Type': 'application/json',
+  }
+
+  // 01.06 для загрузки файлов браузер сам выставляет Content-Type с границей multipart
+  const isFormData =
+    typeof FormData !== 'undefined' && options.body instanceof FormData
+
+  if (!isFormData) {
+    headers['Content-Type'] = 'application/json'
   }
 
   if (token) {
@@ -289,4 +374,125 @@ export async function deleteFormFieldRequest(
   fieldId: string,
 ): Promise<void> {
   await apiRequest(`/form-fields/${fieldId}`, { method: 'DELETE' }, token)
+}
+
+// 01.06 список заявок выбранного мероприятия: организатор получает все поданные, участник только свои
+export async function getApplicationsRequest(
+  token: string,
+  eventId: string,
+): Promise<ApplicationItem[]> {
+  const result = await apiRequest<{ data: ApiApplication[] }>(
+    `/events/${eventId}/applications`,
+    { method: 'GET' },
+    token,
+  )
+  return result.data.map(mapApiApplication)
+}
+
+// 01.06 сохранение черновика заявки участника
+export async function saveApplicationDraftRequest(
+  token: string,
+  payload: ApplicationPayload,
+): Promise<ApplicationItem> {
+  const result = await apiRequest<{ data: ApiApplication }>(
+    '/applications/draft',
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        event_id: Number(payload.eventId),
+        nomination_id: Number(payload.nominationId),
+        answers: payload.answers,
+      }),
+    },
+    token,
+  )
+  return mapApiApplication(result.data)
+}
+
+// 01.06 отправка заявки с проверкой обязательных полей и созданием новой версии
+export async function submitApplicationRequest(
+  token: string,
+  payload: ApplicationPayload,
+): Promise<ApplicationItem> {
+  const result = await apiRequest<{ data: ApiApplication }>(
+    '/applications/submit',
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        event_id: Number(payload.eventId),
+        nomination_id: Number(payload.nominationId),
+        answers: payload.answers,
+      }),
+    },
+    token,
+  )
+  return mapApiApplication(result.data)
+}
+
+// 01.06 смена статуса заявки организатором
+export async function updateApplicationStatusRequest(
+  token: string,
+  applicationId: string,
+  status: ApplicationStatus,
+): Promise<ApplicationItem> {
+  const result = await apiRequest<{ data: ApiApplication }>(
+    `/applications/${applicationId}/status`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify({ status }),
+    },
+    token,
+  )
+  return mapApiApplication(result.data)
+}
+
+// 01.06 загрузка файла для поля формы заявки в приватное хранилище
+export async function uploadApplicationFileRequest(
+  token: string,
+  eventId: string,
+  nominationId: string,
+  file: File,
+): Promise<ApplicationFileValue> {
+  const formData = new FormData()
+  formData.append('event_id', eventId)
+  formData.append('nomination_id', nominationId)
+  formData.append('file', file)
+
+  const result = await apiRequest<{ data: ApplicationFileValue }>(
+    '/applications/upload-file',
+    {
+      method: 'POST',
+      body: formData,
+    },
+    token,
+  )
+  return result.data
+}
+
+// 01.06 скачивание файла из сохраненной версии заявки (возвращаем blob, чтобы передать токен в заголовке)
+export async function downloadApplicationVersionFileRequest(
+  token: string,
+  versionId: string,
+  fieldId: string,
+): Promise<Blob> {
+  const response = await fetch(
+    `/api/application-versions/${versionId}/files/${fieldId}`,
+    {
+      headers: {
+        Accept: 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+    },
+  )
+
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}))
+    throw new Error(
+      typeof data.message === 'string'
+        ? data.message
+        : `Не удалось скачать файл (код ${response.status})`,
+    )
+  }
+
+  return response.blob()
 }
