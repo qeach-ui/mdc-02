@@ -6,6 +6,7 @@
 // 01.06 подключен раздел "заявки": черновики, отправка, версии, файлы и смена статуса организатором
 // 01.07 добавлены этапы отбора мероприятия, переходы заявок по этапам и история переходов
 // 01.08 подключен раздел жюри: назначения на номинации, этапы и заявки, история назначений и ограниченный доступ судьи к материалам
+// 01.09 добавлены критерии оценивания, внесение баллов судьями и сводка итогов по заявкам
 
 import { useEffect, useState } from 'react'
 import { TopBar } from './components/TopBar'
@@ -21,17 +22,21 @@ import { LoginForm } from './components/LoginForm'
 import type { FestivalEvent } from './data/events'
 import {
   clearToken,
+  createEvaluationCriterionRequest,
   createEventRequest,
   createFormFieldRequest,
   createJuryAssignmentRequest,
   createNominationRequest,
   createStageRequest,
+  deleteEvaluationCriterionRequest,
   deleteFormFieldRequest,
   deleteJuryAssignmentRequest,
   deleteNominationRequest,
   deleteStageRequest,
   downloadApplicationVersionFileRequest,
   getApplicationsRequest,
+  getEvaluationCriteriaRequest,
+  getEvaluationsRequest,
   getEventsRequest,
   getJuryAssignmentsRequest,
   getMeRequest,
@@ -41,10 +46,12 @@ import {
   loginRequest,
   logoutRequest,
   saveApplicationDraftRequest,
+  saveEvaluationScoresRequest,
   saveToken,
   submitApplicationRequest,
   transitionApplicationRequest,
   updateApplicationStatusRequest,
+  updateEvaluationCriterionRequest,
   updateEventRequest,
   updateStageRequest,
   uploadApplicationFileRequest,
@@ -52,6 +59,9 @@ import {
 import type {
   ApplicationPayload,
   ApplicationTransitionPayload,
+  EvaluationCriterionPayload,
+  EvaluationCriterionUpdatePayload,
+  EvaluationScorePayload,
   EventPayload,
   FormFieldPayload,
   JuryAssignmentPayload,
@@ -61,6 +71,10 @@ import type {
 import { canUserManageEvents, ROLE_LABELS } from './types/auth'
 import type { User } from './types/auth'
 import type { ApplicationItem, ApplicationStatus } from './types/application'
+import type {
+  ApplicationEvaluation,
+  EvaluationCriterion,
+} from './types/evaluation'
 import type {
   JuryAssignment,
   JuryAssignmentHistory,
@@ -170,6 +184,20 @@ export default function App() {
     useState<boolean>(false)
   const [juryAssignmentsError, setJuryAssignmentsError] = useState<string>('')
   const [juryAssignmentsRefreshKey, setJuryAssignmentsRefreshKey] =
+    useState<number>(0)
+
+  // 01.09 критерии оценивания активного мероприятия для организатора
+  const [criteria, setCriteria] = useState<EvaluationCriterion[]>([])
+  const [isLoadingCriteria, setIsLoadingCriteria] = useState<boolean>(false)
+  const [criteriaError, setCriteriaError] = useState<string>('')
+  const [criteriaRefreshKey, setCriteriaRefreshKey] = useState<number>(0)
+
+  // 01.09 сводки оценок по заявкам: организатор видит все баллы, судья только свои
+  const [evaluations, setEvaluations] = useState<ApplicationEvaluation[]>([])
+  const [isLoadingEvaluations, setIsLoadingEvaluations] =
+    useState<boolean>(false)
+  const [evaluationsError, setEvaluationsError] = useState<string>('')
+  const [evaluationsRefreshKey, setEvaluationsRefreshKey] =
     useState<number>(0)
 
   useEffect(() => {
@@ -403,6 +431,100 @@ export default function App() {
     }
   }, [token, activeEventId, currentUser?.role])
 
+  // 01.09 при смене мероприятия или обновлении загружаем критерии оценивания для организатора
+  useEffect(() => {
+    const canManageCriteria = currentUser
+      ? canUserManageEvents(currentUser.role)
+      : false
+
+    if (!token || !activeEventId || !canManageCriteria) {
+      setCriteria([])
+      setIsLoadingCriteria(false)
+      setCriteriaError('')
+      return
+    }
+
+    let cancelled = false
+
+    async function loadCriteria(authToken: string, eventId: string) {
+      setIsLoadingCriteria(true)
+      setCriteriaError('')
+
+      try {
+        const loaded = await getEvaluationCriteriaRequest(authToken, eventId)
+        if (!cancelled) {
+          setCriteria(loaded)
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setCriteria([])
+          setCriteriaError(
+            err instanceof Error
+              ? err.message
+              : 'Не удалось загрузить критерии оценивания.',
+          )
+        }
+      } finally {
+        if (!cancelled) {
+          setIsLoadingCriteria(false)
+        }
+      }
+    }
+
+    void loadCriteria(token, activeEventId)
+
+    return () => {
+      cancelled = true
+    }
+  }, [token, activeEventId, currentUser?.role, criteriaRefreshKey])
+
+  // 01.09 загружаем сводки оценивания по заявкам для организатора и членов жюри
+  useEffect(() => {
+    const canViewEvaluations = currentUser
+      ? canUserManageEvents(currentUser.role) || currentUser.role === 'jury'
+      : false
+
+    if (!token || !activeEventId || !canViewEvaluations) {
+      setEvaluations([])
+      setIsLoadingEvaluations(false)
+      setEvaluationsError('')
+      return
+    }
+
+    let cancelled = false
+
+    async function loadEvaluations(authToken: string, eventId: string) {
+      setIsLoadingEvaluations(true)
+      setEvaluationsError('')
+
+      try {
+        const loaded = await getEvaluationsRequest(authToken, eventId)
+        if (!cancelled) {
+          setEvaluations(loaded)
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setEvaluations([])
+          setEvaluationsError(
+            err instanceof Error
+              ? err.message
+              : 'Не удалось загрузить данные оценивания.',
+          )
+        }
+      } finally {
+        if (!cancelled) {
+          setIsLoadingEvaluations(false)
+        }
+      }
+    }
+
+    void loadEvaluations(token, activeEventId)
+
+    return () => {
+      cancelled = true
+    }
+  }, [token, activeEventId, currentUser?.role, evaluationsRefreshKey])
+
   async function handleLogin(email: string, password: string) {
     const result = await loginRequest(email, password)
     saveToken(result.token)
@@ -432,6 +554,10 @@ export default function App() {
     setJuryAssignmentHistory([])
     setJuryMembers([])
     setJuryAssignmentsError('')
+    setCriteria([])
+    setCriteriaError('')
+    setEvaluations([])
+    setEvaluationsError('')
   }
 
   // 01.04 создание мероприятия через POST /api/events — сразу добавляем его в список и делаем активным
@@ -591,6 +717,7 @@ export default function App() {
     setApplications((prev) =>
       prev.map((item) => (item.id === updated.id ? updated : item)),
     )
+    setEvaluationsRefreshKey((prev) => prev + 1)
     return updated
   }
 
@@ -602,6 +729,7 @@ export default function App() {
 
     await createJuryAssignmentRequest(token, activeEventId, payload)
     setJuryAssignmentsRefreshKey((prev) => prev + 1)
+    setEvaluationsRefreshKey((prev) => prev + 1)
   }
 
   async function handleDeleteJuryAssignment(assignmentId: string): Promise<void> {
@@ -609,11 +737,56 @@ export default function App() {
 
     await deleteJuryAssignmentRequest(token, assignmentId)
     setJuryAssignmentsRefreshKey((prev) => prev + 1)
+    setEvaluationsRefreshKey((prev) => prev + 1)
+  }
+
+  // 01.09 создание, изменение и удаление критериев оценивания активного мероприятия
+  async function handleCreateCriterion(
+    payload: EvaluationCriterionPayload,
+  ): Promise<void> {
+    if (!token || !activeEventId) throw new Error('Нет активной сессии.')
+
+    await createEvaluationCriterionRequest(token, activeEventId, payload)
+    setCriteriaRefreshKey((prev) => prev + 1)
+    setEvaluationsRefreshKey((prev) => prev + 1)
+  }
+
+  async function handleUpdateCriterion(
+    criterionId: string,
+    payload: EvaluationCriterionUpdatePayload,
+  ): Promise<void> {
+    if (!token) throw new Error('Нет активной сессии.')
+
+    await updateEvaluationCriterionRequest(token, criterionId, payload)
+    setCriteriaRefreshKey((prev) => prev + 1)
+    setEvaluationsRefreshKey((prev) => prev + 1)
+  }
+
+  async function handleDeleteCriterion(criterionId: string): Promise<void> {
+    if (!token) throw new Error('Нет активной сессии.')
+
+    await deleteEvaluationCriterionRequest(token, criterionId)
+    setCriteriaRefreshKey((prev) => prev + 1)
+    setEvaluationsRefreshKey((prev) => prev + 1)
+  }
+
+  // 01.09 сохранение баллов судьи и обновление сводки, критериев и доступных заявок
+  async function handleSaveEvaluationScores(
+    applicationId: string,
+    scores: EvaluationScorePayload[],
+  ): Promise<void> {
+    if (!token) throw new Error('Нет активной сессии.')
+
+    await saveEvaluationScoresRequest(token, applicationId, scores)
+    setCriteriaRefreshKey((prev) => prev + 1)
+    setEvaluationsRefreshKey((prev) => prev + 1)
   }
 
   function handleRefreshJuryData() {
     setJuryAssignmentsRefreshKey((prev) => prev + 1)
     setApplicationsRefreshKey((prev) => prev + 1)
+    setCriteriaRefreshKey((prev) => prev + 1)
+    setEvaluationsRefreshKey((prev) => prev + 1)
   }
 
   // 01.06 загрузка и скачивание файлов заявки через API с токеном
@@ -801,9 +974,19 @@ export default function App() {
               applications={applications}
               isLoadingApplications={isLoadingApplications}
               applicationsError={applicationsError}
+              criteria={criteria}
+              isLoadingCriteria={isLoadingCriteria}
+              criteriaError={criteriaError}
+              evaluations={evaluations}
+              isLoadingEvaluations={isLoadingEvaluations}
+              evaluationsError={evaluationsError}
               onRefresh={handleRefreshJuryData}
               onCreateAssignment={handleCreateJuryAssignment}
               onDeleteAssignment={handleDeleteJuryAssignment}
+              onCreateCriterion={handleCreateCriterion}
+              onUpdateCriterion={handleUpdateCriterion}
+              onDeleteCriterion={handleDeleteCriterion}
+              onSaveScores={handleSaveEvaluationScores}
               onDownloadFile={handleDownloadApplicationFile}
             />
           ) : null}

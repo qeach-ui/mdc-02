@@ -1,12 +1,22 @@
 // 01.08 раздел жюри: организатор выдает и снимает назначения на номинации, этапы и заявки и видит историю, член жюри видит только доступные ему заявки и файлы
+// 01.09 добавлены критерии оценивания, выставление баллов судьями и сводка итогов по заявкам
 
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
-import type { JuryAssignmentPayload } from '../services/api'
+import type {
+  EvaluationCriterionPayload,
+  EvaluationCriterionUpdatePayload,
+  EvaluationScorePayload,
+  JuryAssignmentPayload,
+} from '../services/api'
 import type {
   ApplicationItem,
   ApplicationStatus,
 } from '../types/application'
+import type {
+  ApplicationEvaluation,
+  EvaluationCriterion,
+} from '../types/evaluation'
 import type { FormFieldItem, Nomination } from '../types/nomination'
 import type { SelectionStage } from '../types/stage'
 import type { User } from '../types/auth'
@@ -18,6 +28,8 @@ import {
   type JuryTargetType,
 } from '../types/jury'
 import { VersionCard } from './ApplicationsSection'
+import { CriteriaPanel } from './CriteriaPanel'
+import { EvaluationsPanel } from './EvaluationsPanel'
 import './ApplicationsSection.css'
 import './JurySection.css'
 
@@ -37,9 +49,25 @@ type JurySectionProps = {
   applications: ApplicationItem[]
   isLoadingApplications: boolean
   applicationsError: string
+  criteria: EvaluationCriterion[]
+  isLoadingCriteria: boolean
+  criteriaError: string
+  evaluations: ApplicationEvaluation[]
+  isLoadingEvaluations: boolean
+  evaluationsError: string
   onRefresh: () => void
   onCreateAssignment: (payload: JuryAssignmentPayload) => Promise<void>
   onDeleteAssignment: (assignmentId: string) => Promise<void>
+  onCreateCriterion: (payload: EvaluationCriterionPayload) => Promise<void>
+  onUpdateCriterion: (
+    criterionId: string,
+    payload: EvaluationCriterionUpdatePayload,
+  ) => Promise<void>
+  onDeleteCriterion: (criterionId: string) => Promise<void>
+  onSaveScores: (
+    applicationId: string,
+    scores: EvaluationScorePayload[],
+  ) => Promise<void>
   onDownloadFile: (versionId: string, fieldId: string) => Promise<Blob>
 }
 
@@ -89,9 +117,19 @@ export function JurySection({
   applications,
   isLoadingApplications,
   applicationsError,
+  criteria,
+  isLoadingCriteria,
+  criteriaError,
+  evaluations,
+  isLoadingEvaluations,
+  evaluationsError,
   onRefresh,
   onCreateAssignment,
   onDeleteAssignment,
+  onCreateCriterion,
+  onUpdateCriterion,
+  onDeleteCriterion,
+  onSaveScores,
   onDownloadFile,
 }: JurySectionProps) {
   const isJury = currentUser.role === 'jury'
@@ -240,7 +278,7 @@ export function JurySection({
             Мероприятие: <strong>{eventName}</strong>
           </div>
           <button type="button" className="applications-btn" onClick={onRefresh}>
-            Обновить назначения
+            Обновить данные жюри
           </button>
         </div>
 
@@ -399,6 +437,27 @@ export function JurySection({
           )}
         </section>
 
+        {/* 01.09 настройка критериев оценивания для номинации или этапа с контролем суммы весов 100 */}
+        <CriteriaPanel
+          nominations={nominations}
+          stages={stages}
+          criteria={criteria}
+          isLoading={isLoadingCriteria}
+          error={criteriaError}
+          onCreateCriterion={onCreateCriterion}
+          onUpdateCriterion={onUpdateCriterion}
+          onDeleteCriterion={onDeleteCriterion}
+        />
+
+        {/* 01.09 сводка оценок жюри и итог по весам только после заполнения всех обязательных оценок */}
+        <EvaluationsPanel
+          canManage
+          evaluations={evaluations}
+          isLoading={isLoadingEvaluations}
+          error={evaluationsError}
+          onSaveScores={onSaveScores}
+        />
+
         <section className="jury-panel">
           <h3 className="jury-panel__title">История назначений</h3>
           {isLoadingAssignments ? null : history.length === 0 ? (
@@ -468,6 +527,17 @@ export function JurySection({
             </ul>
           )}
         </section>
+      )}
+
+      {/* 01.09 судья выставляет баллы и комментарии только по назначенным ему заявкам */}
+      {isLoadingAssignments || assignmentsError || assignments.length === 0 ? null : (
+        <EvaluationsPanel
+          canManage={false}
+          evaluations={evaluations}
+          isLoading={isLoadingEvaluations}
+          error={evaluationsError}
+          onSaveScores={onSaveScores}
+        />
       )}
 
       {isLoadingAssignments || assignmentsError ? null : assignments.length === 0 ? null : (

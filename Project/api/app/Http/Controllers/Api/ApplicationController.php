@@ -356,7 +356,7 @@ class ApplicationController extends Controller
             ], 422);
         }
 
-        if ($event->status !== 'Прием заявок') {
+        if ($event->status !== 'Приём заявок') {
             return response()->json([
                 'message' => 'Прием заявок по этому мероприятию сейчас закрыт.',
             ], 422);
@@ -415,7 +415,7 @@ class ApplicationController extends Controller
             ], 422);
         }
 
-        if ($event->status !== 'Прием заявок') {
+        if ($event->status !== 'Приём заявок') {
             return response()->json([
                 'message' => 'Прием заявок по этому мероприятию сейчас закрыт.',
             ], 422);
@@ -762,7 +762,7 @@ class ApplicationController extends Controller
             ], 422);
         }
 
-        if ($event->status !== 'Прием заявок') {
+        if ($event->status !== 'Приём заявок') {
             return response()->json([
                 'message' => 'Прием заявок по этому мероприятию сейчас закрыт.',
             ], 422);

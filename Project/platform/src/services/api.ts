@@ -3,9 +3,18 @@
 // 01.06 добавлены запросы для черновиков, отправки заявок, версий, файлов и смены статуса
 // 01.07 добавлены запросы для этапов отбора и переходов заявок по последовательности этапов
 // 01.08 добавлены запросы для назначений жюри и истории этих назначений
+// 01.09 добавлены запросы для критериев оценивания, баллов судей и сводок по заявкам
 
 import type { EventStatus, FestivalEvent } from '../data/events'
 import type { User } from '../types/auth'
+import type {
+  ApplicationEvaluation,
+  EvaluationCriterion,
+  EvaluationCriterionItem,
+  EvaluationScoreEntry,
+  EvaluationTargetType,
+  JurorEvaluation,
+} from '../types/evaluation'
 import type {
   JuryAssignment,
   JuryAssignmentHistory,
@@ -88,6 +97,30 @@ export type JuryAssignmentsResult = {
   juryMembers: JuryMember[]
 }
 
+// 01.09 данные для создания и изменения критерия оценивания
+export type EvaluationCriterionPayload = {
+  targetType: EvaluationTargetType
+  targetId: string
+  title: string
+  description: string
+  maxScore: number
+  weight: number
+}
+
+// 01.09 изменение критерия без выбора области оценивания
+export type EvaluationCriterionUpdatePayload = {
+  title: string
+  description: string
+  maxScore: number
+  weight: number
+}
+
+export type EvaluationScorePayload = {
+  criterionId: string
+  score: number
+  comment: string
+}
+
 type ApiEvent = {
   id: number
   title: string
@@ -147,6 +180,56 @@ type ApiApplicationTransition = {
     name: string
     role: string
   } | null
+}
+
+// 01.09 структуры ответа API для критериев, оценок судей и сводки по заявке
+type ApiEvaluationCriterion = {
+  id: number
+  event_id: number
+  target_type: EvaluationTargetType
+  target_id: number
+  title: string
+  description: string
+  max_score: number
+  weight: number
+  sort_order: number
+  locked?: boolean
+}
+
+type ApiEvaluationScoreEntry = {
+  criterion_id: number
+  score: number | null
+  comment: string | null
+}
+
+type ApiJurorEvaluation = {
+  user_id: number
+  user_name: string
+  user_email: string
+  scores: ApiEvaluationScoreEntry[]
+  total: number | null
+}
+
+type ApiApplicationEvaluation = {
+  application_id: number
+  application_status: ApplicationStatus
+  nomination_id: number
+  nomination_title: string
+  user_name: string
+  user_email: string
+  current_stage_id: number | null
+  current_stage_title: string | null
+  target_type: EvaluationTargetType | null
+  target_id: number | null
+  criteria: ApiEvaluationCriterion[]
+  weight_sum: number
+  assigned_jurors_count: number
+  required_scores: number
+  submitted_scores: number
+  is_complete: boolean
+  final_score: number | null
+  jurors?: ApiJurorEvaluation[]
+  my_scores?: ApiEvaluationScoreEntry[]
 }
 
 // 01.08 структура ответа API для назначения жюри и записи истории назначений
@@ -287,6 +370,89 @@ function mapApiApplicationTransition(
     userName: item.user?.name ?? 'Пользователь удален',
     userRole: item.user?.role ?? '',
     createdAt: item.created_at,
+  }
+}
+
+// 01.09 преобразование критерия оценивания из ответа API
+function mapApiEvaluationCriterionItem(
+  item: ApiEvaluationCriterion,
+): EvaluationCriterionItem {
+  return {
+    id: String(item.id),
+    eventId: String(item.event_id),
+    targetType: item.target_type,
+    targetId: String(item.target_id),
+    title: item.title,
+    description: item.description,
+    maxScore: Number(item.max_score),
+    weight: Number(item.weight),
+    sortOrder: item.sort_order,
+  }
+}
+
+function mapApiEvaluationCriterion(
+  item: ApiEvaluationCriterion,
+): EvaluationCriterion {
+  return {
+    ...mapApiEvaluationCriterionItem(item),
+    locked: Boolean(item.locked),
+  }
+}
+
+// 01.09 преобразование оценки судьи по критерию из ответа API
+function mapApiEvaluationScoreEntry(
+  item: ApiEvaluationScoreEntry,
+): EvaluationScoreEntry {
+  return {
+    criterionId: String(item.criterion_id),
+    score: item.score !== null && item.score !== undefined ? Number(item.score) : null,
+    comment: item.comment,
+  }
+}
+
+function mapApiJurorEvaluation(item: ApiJurorEvaluation): JurorEvaluation {
+  return {
+    userId: String(item.user_id),
+    userName: item.user_name,
+    userEmail: item.user_email,
+    scores: (item.scores ?? []).map(mapApiEvaluationScoreEntry),
+    total: item.total !== null && item.total !== undefined ? Number(item.total) : null,
+  }
+}
+
+// 01.09 преобразование сводки оценивания заявки из ответа API
+function mapApiApplicationEvaluation(
+  item: ApiApplicationEvaluation,
+): ApplicationEvaluation {
+  return {
+    applicationId: String(item.application_id),
+    applicationStatus: item.application_status,
+    nominationId: String(item.nomination_id),
+    nominationTitle: item.nomination_title,
+    userName: item.user_name,
+    userEmail: item.user_email,
+    currentStageId:
+      item.current_stage_id !== null && item.current_stage_id !== undefined
+        ? String(item.current_stage_id)
+        : null,
+    currentStageTitle: item.current_stage_title,
+    targetType: item.target_type,
+    targetId:
+      item.target_id !== null && item.target_id !== undefined
+        ? String(item.target_id)
+        : null,
+    criteria: (item.criteria ?? []).map(mapApiEvaluationCriterionItem),
+    weightSum: Number(item.weight_sum),
+    assignedJurorsCount: item.assigned_jurors_count,
+    requiredScores: item.required_scores,
+    submittedScores: item.submitted_scores,
+    isComplete: Boolean(item.is_complete),
+    finalScore:
+      item.final_score !== null && item.final_score !== undefined
+        ? Number(item.final_score)
+        : null,
+    jurors: (item.jurors ?? []).map(mapApiJurorEvaluation),
+    myScores: (item.my_scores ?? []).map(mapApiEvaluationScoreEntry),
   }
 }
 
@@ -780,6 +946,113 @@ export async function deleteJuryAssignmentRequest(
     { method: 'DELETE' },
     token,
   )
+}
+
+// 01.09 список критериев оценивания выбранного мероприятия
+export async function getEvaluationCriteriaRequest(
+  token: string,
+  eventId: string,
+): Promise<EvaluationCriterion[]> {
+  const result = await apiRequest<{ data: ApiEvaluationCriterion[] }>(
+    `/events/${eventId}/evaluation-criteria`,
+    { method: 'GET' },
+    token,
+  )
+  return result.data.map(mapApiEvaluationCriterion)
+}
+
+// 01.09 создание критерия оценивания для номинации или этапа
+export async function createEvaluationCriterionRequest(
+  token: string,
+  eventId: string,
+  payload: EvaluationCriterionPayload,
+): Promise<EvaluationCriterion> {
+  const result = await apiRequest<{ data: ApiEvaluationCriterion }>(
+    `/events/${eventId}/evaluation-criteria`,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        target_type: payload.targetType,
+        target_id: Number(payload.targetId),
+        title: payload.title,
+        description: payload.description,
+        max_score: payload.maxScore,
+        weight: payload.weight,
+      }),
+    },
+    token,
+  )
+  return mapApiEvaluationCriterion(result.data)
+}
+
+// 01.09 изменение названия, описания, максимума и веса критерия
+export async function updateEvaluationCriterionRequest(
+  token: string,
+  criterionId: string,
+  payload: EvaluationCriterionUpdatePayload,
+): Promise<EvaluationCriterion> {
+  const result = await apiRequest<{ data: ApiEvaluationCriterion }>(
+    `/evaluation-criteria/${criterionId}`,
+    {
+      method: 'PUT',
+      body: JSON.stringify({
+        title: payload.title,
+        description: payload.description,
+        max_score: payload.maxScore,
+        weight: payload.weight,
+      }),
+    },
+    token,
+  )
+  return mapApiEvaluationCriterion(result.data)
+}
+
+// 01.09 удаление критерия до начала оценивания
+export async function deleteEvaluationCriterionRequest(
+  token: string,
+  criterionId: string,
+): Promise<void> {
+  await apiRequest(
+    `/evaluation-criteria/${criterionId}`,
+    { method: 'DELETE' },
+    token,
+  )
+}
+
+// 01.09 сводки оценивания по заявкам мероприятия: организатору все оценки, судье только свои
+export async function getEvaluationsRequest(
+  token: string,
+  eventId: string,
+): Promise<ApplicationEvaluation[]> {
+  const result = await apiRequest<{ data: ApiApplicationEvaluation[] }>(
+    `/events/${eventId}/evaluations`,
+    { method: 'GET' },
+    token,
+  )
+  return result.data.map(mapApiApplicationEvaluation)
+}
+
+// 01.09 сохранение баллов и комментариев судьи по критериям заявки
+export async function saveEvaluationScoresRequest(
+  token: string,
+  applicationId: string,
+  scores: EvaluationScorePayload[],
+): Promise<ApplicationEvaluation> {
+  const result = await apiRequest<{ data: ApiApplicationEvaluation }>(
+    `/applications/${applicationId}/evaluation-scores`,
+    {
+      method: 'PUT',
+      body: JSON.stringify({
+        scores: scores.map((item) => ({
+          criterion_id: Number(item.criterionId),
+          score: item.score,
+          comment: item.comment,
+        })),
+      }),
+    },
+    token,
+  )
+  return mapApiApplicationEvaluation(result.data)
 }
 
 // 01.06 загрузка файла для поля формы заявки в приватное хранилище

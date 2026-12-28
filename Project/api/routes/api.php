@@ -2,6 +2,8 @@
 
 use App\Http\Controllers\Api\ApplicationController;
 use App\Http\Controllers\Api\AuthController;
+use App\Http\Controllers\Api\EvaluationController;
+use App\Http\Controllers\Api\EvaluationCriteriaController;
 use App\Http\Controllers\Api\EventController;
 use App\Http\Controllers\Api\JuryAssignmentController;
 use App\Http\Controllers\Api\NominationController;
@@ -45,4 +47,12 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/events/{event}/jury-assignments', [JuryAssignmentController::class, 'index']);
     Route::post('/events/{event}/jury-assignments', [JuryAssignmentController::class, 'store']);
     Route::delete('/jury-assignments/{juryAssignment}', [JuryAssignmentController::class, 'destroy']);
+
+    // 01.09 критерии оценивания для номинаций и этапов, внесение баллов судьями и расчет итогов
+    Route::get('/events/{event}/evaluation-criteria', [EvaluationCriteriaController::class, 'index']);
+    Route::post('/events/{event}/evaluation-criteria', [EvaluationCriteriaController::class, 'store']);
+    Route::put('/evaluation-criteria/{evaluationCriterion}', [EvaluationCriteriaController::class, 'update']);
+    Route::delete('/evaluation-criteria/{evaluationCriterion}', [EvaluationCriteriaController::class, 'destroy']);
+    Route::get('/events/{event}/evaluations', [EvaluationController::class, 'index']);
+    Route::put('/applications/{application}/evaluation-scores', [EvaluationController::class, 'saveScores']);
 });
